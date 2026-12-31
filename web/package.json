@@ -1,0 +1,42 @@
+{
+  "name": "markitdown-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "tsc -p tsconfig.json && node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-markdown": "6.5.3",
+    "@codemirror/language-data": "6.5.2",
+    "@codemirror/search": "6.7.3",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.5",
+    "@lezer/markdown": "1.8.3",
+    "@mdit/plugin-alert": "2.2.0",
+    "@viz-js/viz": "3.32.0",
+    "dompurify": "3.5.2",
+    "flowchart.js": "1.18.1",
+    "katex": "0.19.5",
+    "markdown-it": "15.3.0",
+    "markdown-it-abbr": "2.0.2",
+    "markdown-it-deflist": "4.0.1",
+    "markdown-it-emoji": "3.1.1",
+    "markdown-it-footnote": "4.2.0",
+    "markdown-it-ins": "4.0.0",
+    "markdown-it-mark": "4.0.0",
+    "markdown-it-sub": "2.0.0",
+    "markdown-it-sup": "2.0.0",
+    "mermaid": "13.0.0",
+    "turndown": "7.2.5",
+    "vega": "6.4.6",
+    "vega-interpreter": "2.3.6",
+    "vega-lite": "6.5.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2"
+  }
+}

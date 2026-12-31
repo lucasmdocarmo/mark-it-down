@@ -1,0 +1,8 @@
+.DS_Store
+.build/
+build/
+web/node_modules/
+web/dist/
+web/.npm-cache/
+.superpowers/
+.claude/

@@ -1,0 +1,10 @@
+{
+  "requests": [
+    { "do": "search", "search": 7, "query": { "text": "a+\n", "matchCase": true, "wholeWord": false, "regexp": true }, "move": "next" },
+    { "do": "step", "search": 7, "forward": false },
+    { "do": "replace", "search": 7, "with": "$1", "all": true },
+    { "do": "selection" },
+    { "do": "close" }
+  ],
+  "report": { "search": 7, "state": "done", "count": 41, "more": false, "current": 3, "replaced": null }
+}

@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>MarkITDown</title>
+  <style>
+    html, body, #contents { height: 100%; margin: 0; overflow: hidden; }
+    /* The color behind the text. The app sets the class for its darkest theme. */
+    :root { --page: Canvas; }
+    :root.darker { --page: #0a0a0a; }
+    html { background: var(--page); }
+    /* The space beside the text, by the width of the page. */
+    :root { --margin: 48px; }
+    @media (width < 680px) { :root { --margin: 24px; } }
+    @media (width < 520px) { :root { --margin: 16px; } }
+  </style>
+  <script type="module" src="main.js"></script>
+</head>
+<body><div id="contents" hidden></div></body>
+</html>
