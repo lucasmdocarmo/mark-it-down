@@ -83,5 +83,4 @@ They are saved in `/tmp/markitdown-readme/pictures`; copy them to `docs/images`.
 
 ## More
 
-- Ideas for later: [docs/future-enhancements.md](docs/future-enhancements.md)
 - Software used and its licenses: [Resources/NOTICES.txt](Resources/NOTICES.txt)
