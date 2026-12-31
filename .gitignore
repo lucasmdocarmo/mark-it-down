@@ -6,3 +6,4 @@ web/dist/
 web/.npm-cache/
 .superpowers/
 .claude/
+docs/future-enhancements.md
