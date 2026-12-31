@@ -4,6 +4,18 @@ A Mac app for reading and editing folders of Markdown and text files.
 
 ![A Markdown file in Preview, with the folder on the left and tabs on top](docs/images/preview.png)
 
+## Install
+
+**[Download MarkITDown.dmg](https://github.com/lucasmdocarmo/Mark-it-Down/releases/latest/download/MarkITDown.dmg)** (7 MB)
+
+You need a Mac with Apple silicon (M1 or later) and macOS 15 or later.
+
+1. Open the file and drag **MarkITDown** onto **Applications**.
+2. Open the app. macOS blocks it the first time, because it isn't signed with an Apple Developer account.
+3. Go to **System Settings ▸ Privacy & Security** and click **Open Anyway**.
+
+You can also [build it yourself](#build-it).
+
 ## What it does
 
 - **Folders:** open a folder and browse everything in it, subfolders included. Switch folders quickly, or open several windows with a different folder in each.
