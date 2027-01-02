@@ -45,3 +45,21 @@ func keepsADraggedWidthInBounds(dragged: CGFloat, docked: CGFloat) {
 @Test func knowsTheSmallestWindow() {
     #expect(LayoutMode.smallestWindow == CGSize(width: 420, height: 320))
 }
+
+@Test func theFolderNameGivesWayToTheSwitch() {
+    #expect(PageHeader.folderWidth(wanted: 90, room: 200) == 90)
+    #expect(PageHeader.folderWidth(wanted: 300, room: 120) == 120)
+    // Too little for a name: only the picture of a folder.
+    #expect(PageHeader.folderWidth(wanted: 90, room: 50) == 22)
+}
+
+/// The margins of the text follow its own width, also beside the PDF.
+@Test func theMarginFollowsTheRoomOfTheText() {
+    #expect([300, 519, 520, 679, 680].map { LayoutMode.margin(room: $0) } == [16, 16, 24, 24, 48])
+    #expect(LayoutMode.sideWidth == 640)
+}
+
+@Test(arguments: [(0.5, 959, 480), (0.1, 959, 240), (0.9, 959, 719), (0.5, 639, 320), (0.9, 639, 399)] as [(CGFloat, CGFloat, CGFloat)])
+func neitherSideOfTheDividerGetsTooNarrow(share: CGFloat, total: CGFloat, text: CGFloat) {
+    #expect(LayoutMode.textWidth(share: share, of: total) == text)
+}

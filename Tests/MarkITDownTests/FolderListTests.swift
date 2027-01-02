@@ -32,3 +32,18 @@ func filtersWithoutAccentsAndCase(query: String, found: Bool) {
     let entry = FolderList.Entry(folder: folder("/x"), name: "Re\u{301}sume\u{301}", parent: "Work", isFavorite: false)
     #expect(FolderList.matches(entry, query) == found)
 }
+
+@Test func aSavedFolderShowsItsOwnName() {
+    var list = FolderList(current: folder("/a"), favorites: [folder("/x/main")], recents: [folder("/y/main")])
+    list.names = [folder("/x/main"): "Thesis"]
+    #expect(list.entries.map(\.name) == ["Thesis", "main"])
+    // The path is there to tell it from others, and "main" is no longer listed twice.
+    #expect(list.entries.map(\.parent) == [nil, nil])
+}
+
+@Test func aNamedFolderIsFoundByBothNames() throws {
+    var saved = list(["/x/main"], [])
+    saved.names = [folder("/x/main"): "Thesis"]
+    let entry = try #require(saved.entries.first)
+    #expect(FolderList.matches(entry, "thes") && FolderList.matches(entry, "main") && !FolderList.matches(entry, "zzz"))
+}

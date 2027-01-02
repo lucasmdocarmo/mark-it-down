@@ -677,7 +677,8 @@ extension SelfTestSuite {
 
 @MainActor private func checkCommands(_ context: SelfTestContext, _ desk: TestDesk) async throws {
     let window = desk.window(), recents = RecentFolders { desk.app.session.recents }
-    let bar = Menus.main(recents: recents), items = bar.items.flatMap { $0.submenu!.items }
+    let saved = SavedFolders({ desk.app.session.favorites }, names: { desk.app.session.folderNames })
+    let bar = Menus.main(recents: recents, saved: saved), items = bar.items.flatMap { $0.submenu!.items }
     let readme = desk.file("docs/README.md"), notes = desk.file("docs/notes.txt")
     func item(_ title: String) -> NSMenuItem { items.first { $0.title == title } ?? NSMenuItem() }
     func isOn(_ title: String) -> Bool { window.validateMenuItem(item(title)) }

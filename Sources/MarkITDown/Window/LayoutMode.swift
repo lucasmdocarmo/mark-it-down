@@ -20,6 +20,16 @@ struct LayoutMode: Equatable {
     /// The page of one of several panes.
     static let smallestPane: CGFloat = 240
     static let smallestWindow = CGSize(width: 420, height: 320)
+    /// A narrower page shows no text beside its PDF.
+    static let sideWidth: CGFloat = 640
+
+    /// Beside a text that has this much room.
+    static func margin(room: CGFloat) -> CGFloat { room >= dockingWidth ? 48 : room >= 520 ? 24 : 16 }
+
+    /// Of `total`, which the text and the PDF share. Neither gets narrower than a pane.
+    static func textWidth(share: CGFloat, of total: CGFloat) -> CGFloat {
+        min(max((share * total).rounded(), smallestPane), max(total - smallestPane, smallestPane))
+    }
 
     /// `hiddenByUser` is the owner's lasting choice for a window that is wide enough; nil when they made none.
     /// `summoned` is whether the sidebar was called up over a window that is too narrow to dock it.
@@ -34,8 +44,7 @@ struct LayoutMode: Equatable {
             summoned ? .overlay : .hidden
         }
         let room = isSplit && sidebar == .docked(docked) ? width - docked : width
-        let margin: CGFloat = room >= dockingWidth ? 48 : room >= 520 ? 24 : 16
-        return LayoutMode(sidebar: sidebar, margin: margin, showsWordCount: room >= (isSplit ? 360 : 520))
+        return LayoutMode(sidebar: sidebar, margin: margin(room: room), showsWordCount: room >= (isSplit ? 360 : 520))
     }
 
     static func canDock(width: CGFloat, sidebarWidth: CGFloat, isSplit: Bool) -> Bool {

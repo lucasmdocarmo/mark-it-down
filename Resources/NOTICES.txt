@@ -90,6 +90,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 --------------------------------------------------------------------------------
+TAO, whose sandbox rules for LaTeX and way of finding TeX Live this app's are built on, under the MIT License
+(terms as above):
+
+    Copyright (c) 2026 The Owl authors
+
+--------------------------------------------------------------------------------
 entities, under the BSD 2-Clause License:
 
 Copyright (c) Felix Böhm
@@ -200,6 +206,10 @@ available under that licence at https://gitlab.com/graphviz/graphviz
 --------------------------------------------------------------------------------
 eve (eve-raphael), Copyright (c) 2013 Adobe Systems Incorporated. All rights reserved. Used under the Apache License,
 Version 2.0, whose text follows below for DOMPurify.
+
+--------------------------------------------------------------------------------
+mhchem (KaTeX's contrib/mhchem), Copyright (c) 2011-2015 The MathJax Consortium, Copyright (c) 2015-2018 Martin Hensel.
+Used under the Apache License, Version 2.0, whose text follows below for DOMPurify.
 
 --------------------------------------------------------------------------------
 DOMPurify, Copyright Cure53 and other contributors, used under the Apache License, Version 2.0:
@@ -405,3 +415,42 @@ DOMPurify, Copyright Cure53 and other contributors, used under the Apache Licens
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+--------------------------------------------------------------------------------
+Tectonic 0.17.0, the TeX engine in Contents/Helpers, under the MIT License (terms as above):
+
+    Copyright (c) the Tectonic Project and its contributors
+
+Its source, and that of everything listed here, is at https://github.com/tectonic-typesetting/tectonic.
+
+The program contains:
+
+XeTeX, copyright (c) 1994-2008 SIL International and (c) 2009-2018 Jonathan Kew, Khaled Hosny and others, under the
+MIT License; it is built on TeX, by Donald E. Knuth
+xdvipdfmx, copyright (c) 2002-2020 Jin-Hwan Cho, Shunsaku Hirata, the dvipdfmx project team and others, and BibTeX,
+copyright (c) 1985-2010 Oren Patashnik and others
+    xdvipdfmx is under the GNU General Public License, version 2 or later: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+    Its full text is in GPL-2.0.txt, beside this file.
+The SyncTeX writer, copyright (c) 2008-2017 Jerome Laurens, under the MIT License
+HarfBuzz, copyright (c) its contributors, under the MIT License ("Old MIT")
+ICU 74, copyright (c) 2016 and later Unicode, Inc., under the Unicode License v3: https://www.unicode.org/license.txt
+Graphite2, copyright (c) SIL International, under the MIT License
+FreeType, under the FreeType License: portions of this software are copyright (c) The FreeType Project
+(https://freetype.org). All rights reserved.
+libpng, copyright (c) its authors, under the PNG Reference Library License v2
+bzip2, copyright (c) 1996-2019 Julian R Seward, under its BSD-style license
+AWS-LC (through aws-lc-rs), under the Apache License 2.0 and the ISC License, with parts of OpenSSL and BoringSSL
+under their licenses
+
+and these Rust libraries, most under the MIT License or the Apache License 2.0 (rustls-webpki and untrusted under the
+ISC License, zlib-rs under the zlib License), each by its authors:
+
+aho-corasick, anstream, anstyle, anyhow, async-priority-channel, atomic-waker, aws-lc-rs, base64, byte-unit, bytes,
+chrono, chrono-tz, clap, core-foundation, event-listener, flate2, fsevent-sys, futures, globset, globwalk, h2,
+hashbrown, html-escape, http, httparse, humansize, hyper, hyper-rustls, hyper-util, icu_collections, icu_normalizer,
+idna, ignore, ignore-files, indexmap, ipnet, itoa, lazy_static, memchr, nibble_vec, normalize-path, notify, once_cell,
+open, parking, percent-encoding, pest, pinot, process-wrap, quick-xml, radix_trie, rand, rand_chacha, regex, reqwest,
+rustls, rustls-pki-types, rustls-platform-verifier, rustls-webpki, same-file, security-framework, serde, serde_json,
+serde_spanned, sharded-slab, signal-hook-registry, slab, smallvec, socket2, strsim, system-configuration, tar, tera,
+termcolor, thread_local, tokio, tokio-rustls, tokio-util, toml, tower, tracing, unicode-segmentation, untrusted, url,
+walkdir, want, watchexec, which, winnow, zip, zlib-rs

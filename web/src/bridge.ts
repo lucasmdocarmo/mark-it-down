@@ -35,6 +35,16 @@ export interface OpenRequest {
 }
 
 /** What the app can call, on `window.mid`. A call that cannot be carried out throws, which the app sees as an error. */
+/** What a TeX document can refer to. Sent when it has changed, and when a TeX file is shown. */
+export interface ProjectWords {
+  labels: string[];
+  cites: { key: string; title: string; author: string; year: string }[];
+  files: string[];
+  macros: Record<string, string>;
+  commands: string[];
+  environments: string[];
+}
+
 export interface Editor {
   open(request: OpenRequest): void;
   show(id: string | null): void;
@@ -55,6 +65,8 @@ export interface Editor {
   find(id: string, request: FindRequest): string | null;
   /** Puts the cursor into this line, counted from 0, and the line at the top. Of the shown document only. */
   reveal(id: string, line: number): void;
+  /** What completion offers in this document. */
+  setProject(id: string, words: Partial<ProjectWords>): void;
 }
 
 export type PageMessage =
@@ -68,7 +80,9 @@ export type PageMessage =
   /** Clicked. `href` is as the document has it: only the app says what it means. */
   | { type: "link"; id: string; href: string }
   /** The owner wants to see a file from outside the open folder. When the app allows it, it calls `retryMedia`. */
-  | { type: "askAccess"; id: string; path: string };
+  | { type: "askAccess"; id: string; path: string }
+  /** A formula of Preview was clicked with the right button. */
+  | { type: "formula"; id: string; latex: string };
 
 /** `editor` behind a check of everything the app passes in. */
 export function checked(editor: Editor): Editor {
@@ -86,6 +100,7 @@ export function checked(editor: Editor): Editor {
     command: (name: unknown, argument?: unknown) => editor.command(string(name, "name"), argument),
     find: (id: unknown, request: unknown) => editor.find(string(id, "id"), find(request)),
     reveal: (id: unknown, line: unknown) => editor.reveal(string(id, "id"), whole(line, "line")),
+    setProject: (id: unknown, words: unknown) => editor.setProject(string(id, "id"), projectWords(words)),
   });
 }
 
@@ -104,6 +119,42 @@ function find(value: unknown): FindRequest {
   const request = findRequest(value);
   if (!request) throw wrong("find request");
   return request;
+}
+
+/** Only the lists that changed are sent; the page keeps the others. */
+function projectWords(value: unknown): Partial<ProjectWords> {
+  const keys = ["labels", "cites", "files", "macros", "commands", "environments"];
+  const sent = keys.filter((key) => typeof value === "object" && value !== null && key in value);
+  const words = record(value, "words", sent);
+  const names = (value: unknown, what: string) => list(value, what).map((name) => string(name, what));
+  const checks: { [K in keyof ProjectWords]: (value: unknown) => ProjectWords[K] } = {
+    labels: (value) => names(value, "labels"),
+    cites: (value) => list(value, "cites").map((value) => {
+      const cite = record(value, "cite", ["key", "title", "author", "year"]);
+      return {
+        key: string(cite.key, "key"),
+        title: string(cite.title, "title", true),
+        author: string(cite.author, "author", true),
+        year: string(cite.year, "year", true),
+      };
+    }),
+    files: (value) => names(value, "files"),
+    macros: (macros) => {
+      if (typeof macros !== "object" || macros === null || Array.isArray(macros)) throw wrong("macros");
+      return Object.fromEntries(Object.entries(macros).map(([name, body]) => {
+        if (!name.startsWith("\\")) throw wrong("macros");
+        return [name, string(body, "macros", true)];
+      }));
+    },
+    commands: (value) => names(value, "commands"),
+    environments: (value) => names(value, "environments"),
+  };
+  return Object.fromEntries((sent as (keyof ProjectWords)[]).map((key) => [key, checks[key](words[key])]));
+}
+
+function list(value: unknown, what: string): unknown[] {
+  if (!Array.isArray(value)) throw wrong(what);
+  return value;
 }
 
 function viewState(value: unknown): ViewState {

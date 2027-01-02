@@ -7,7 +7,7 @@ import Foundation
     let run: @MainActor (SelfTestContext) async throws -> Void
 
     static let all = [
-        boot, contents, places, documents, safety, diagrams, preview, finding, media, playing, sidebar, tabs, window, hanging, readme,
+        boot, contents, places, documents, safety, diagrams, preview, finding, media, playing, sidebar, tabs, folders, latex, window, hanging, readme,
     ]
 }
 

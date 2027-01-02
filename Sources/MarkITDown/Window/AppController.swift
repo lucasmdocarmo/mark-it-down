@@ -17,6 +17,8 @@ import MarkITDownCore
     let outside: Outside
     private(set) var windows: [UUID: WindowController] = [:]
     private(set) var start: StartWindowController?
+    /// While New From Template asks for a name or a place.
+    var isMakingProject = false
     /// Files on their way to another window, and files that are being closed for good. No page may open them meanwhile.
     var inTransit: Set<FileID> { moving.union(ending) }
     private var moving: Set<FileID> = []
@@ -26,6 +28,12 @@ import MarkITDownCore
     private(set) var isQuitting = false
     /// How often each file was typed in. An answer to give up its text is good for that text only.
     private var edits: [FileID: Int] = [:]
+
+    /// Where TeX's work goes, and the owner's own TeX tree. Nil: nothing is ever compiled.
+    var texPlace: (support: URL, userTree: URL?)?
+    var texTools = TeXTools()
+    /// Nil until a TeX file is shown.
+    private(set) var tex: TeXDesk?
 
     /// How long a page may take for an answer.
     let pageTimeout: Duration
@@ -44,6 +52,31 @@ import MarkITDownCore
         }
     }
 
+    /// Made on first use, so that TeX costs nothing to those who have none.
+    func texDesk() -> TeXDesk? {
+        if let tex { return tex }
+        guard let texPlace else { return nil }
+        let desk = TeXDesk(
+            support: texPlace.support, live: texTools.findLive(), userTree: texPlace.userTree, documents: documents,
+            settings: { [unowned self] in session.texProjects[$0] ?? TeXSettings() },
+            chosen: { [unowned self] in session.texMains[$0] },
+            find: texTools.findLive, mayDownload: { [unowned self] in session.preferences.tectonicMayDownload },
+            tectonic: texTools.tectonic, cache: texTools.cache)
+        desk.onChange = { [unowned self] job in
+            windows.values.forEach { $0.texChanged(job) }
+        }
+        documents.onEdit = { [weak desk, unowned self] file in
+            desk?.edited(file)
+            windows.values.forEach { $0.texEdited(file) }
+        }
+        documents.onSave = { [weak desk, unowned self] file in
+            desk?.saved(file)
+            windows.values.forEach { $0.texEdited(file) }
+        }
+        tex = desk
+        return desk
+    }
+
     /// The windows of the session, or the start page when there are none.
     func showWindows() {
         let all = session.windows, others = Set(all.flatMap(\.panes))
@@ -51,7 +84,7 @@ import MarkITDownCore
         // The one used last is shown last, and so in front.
         for first in all.filter({ !others.contains($0.id) }).sorted(by: { use($0) > use($1) }) where windows[first.id] == nil {
             show(first)
-            for id in first.panes.prefix(PaneView.most - 1) { addPane(id, to: first.id) }
+            for id in first.panes.prefix(PaneView.most - 1) { showPane(id, in: first.id) }
             // More than fit, which only a changed file can ask for, become windows.
             first.panes.dropFirst(PaneView.most - 1).compactMap(state).forEach(show)
             if let last = windows[all[use(first)].id] { last.panes.focus(last) }
@@ -72,12 +105,11 @@ import MarkITDownCore
     // MARK: - The session
 
     func change(_ edit: (inout AppSession) -> Void) {
-        let old = session.windows
+        let mains = session.texMains
         edit(&session)
-        // All panes of a window show the same folder, as they share the sidebar.
-        for state in session.windows where old.contains(where: { $0.id == state.id && $0.current != state.current }) {
-            for pane in windows[state.id]?.panes.panes ?? [] { session.switchFolder(pane.id, to: state.current.url) }
-        }
+        // A main file chosen in one pane counts for every pane that shows a file of that project.
+        if session.texMains != mains { windows.values.forEach { $0.texAsked = nil } }
+        tex?.settingsChanged()
         refresh()
     }
 
@@ -147,6 +179,12 @@ import MarkITDownCore
         session.setLayout(window, frame: frame, sidebarHidden: sidebarHidden, sidebarWidth: sidebarWidth)
     }
 
+    /// One divider for the app, so every page takes it. Without a refresh, as it is told while it is dragged.
+    func noteDivider(_ share: Double) {
+        session.texDivider = share
+        windows.values.forEach { $0.page.share = session.texDivider }
+    }
+
     func noteEdit(of file: FileID) { edits[file, default: 0] += 1 }
 
     /// Without a refresh: the window did it itself.
@@ -165,6 +203,22 @@ import MarkITDownCore
                 return outside.tell("The folder “\(url.lastPathComponent)” can’t be found.", window.flatMap { windows[$0]?.window })
             }
             openFolder(folder, in: inNewWindow ? nil : window)
+        }
+    }
+
+    /// A saved folder that was moved: what the owner picked takes its place, name and all, and opens.
+    func replaceSavedFolder(_ old: FileID, with url: URL, in window: UUID) {
+        Task {
+            guard let new = try? await offMain({ FileID((url as NSURL).filePathURL ?? url) }) else { return }
+            // The same place is there again, say on a disk that is back: nothing to replace, and nothing to forget.
+            if new != old {
+                change {
+                    $0.replaceFavorite(old, with: new)
+                    // From the recent ones, too.
+                    $0.forget(old)
+                }
+            }
+            openFolder(new, in: window)
         }
     }
 
@@ -287,11 +341,8 @@ import MarkITDownCore
     func split(_ window: UUID, into count: Int) {
         guard let panes = windows[window]?.panes, let host = panes.panes.first, (1...PaneView.most).contains(count) else { return }
         let old = panes.panes.count
-        while panes.panes.count < count, let state = state(host.id) {
-            let id = session.newWindow(folder: state.current.url)
-            session.setLayout(id, frame: state.frame, sidebarHidden: nil, sidebarWidth: state.shownSidebarWidth)
-            session.setPanes(host.id, state.panes + [id])
-            addPane(id, to: host.id)
+        while panes.panes.count < count, let id = session.addPane(to: host.id, from: window) {
+            showPane(id, in: host.id)
         }
         if count > old { panes.focus(panes.panes[old]) }
         refresh()
@@ -299,10 +350,8 @@ import MarkITDownCore
         if !leaving.isEmpty { Task { for id in leaving.reversed() { await join(id) } } }
     }
 
-    private func addPane(_ id: UUID, to first: UUID) {
-        guard let host = windows[first], let folder = state(first)?.current else { return }
-        session.switchFolder(id, to: folder.url)
-        guard let state = state(id) else { return }
+    private func showPane(_ id: UUID, in first: UUID) {
+        guard let host = windows[first], let state = state(id) else { return }
         windows[id] = WindowController(state, app: self, beside: host)
         windows[id]?.show()
     }
@@ -318,7 +367,10 @@ import MarkITDownCore
         if !files.isEmpty { try? await documents.restore(into: other.bridge, files) }
         moving.subtract(files)
         refresh()
+        let wasInUse = pane.panes.focused === pane
         await closeWindow(window)
+        // Or the first pane would be in use, and the sidebar on its folder, with the tabs somewhere else.
+        if wasInUse, windows[window] == nil { other.panes.focus(other) }
     }
 
     /// Closes the files and then changes the session. False, with everything as it was, if the owner cancels or a file
@@ -548,10 +600,14 @@ import MarkITDownCore
     /// For whatever may have changed while another app was in front.
     func lookAtDisk() {
         windows.values.forEach {
-            $0.sidebar.tree.refresh()
+            // Once a window: the other panes' trees are listed again when they are next shown.
+            if $0.host === $0 { $0.sidebar.tree.refresh() }
             $0.retryMedia()
         }
         Task { await documents.diskChanged(below: FileID(URL(filePath: "/"))) }
+        tex?.filesChanged(below: FileID(URL(filePath: "/")))
+        windows.values.forEach { $0.readTeX(after: .milliseconds(300)) }
+        tex?.lookForTeXLive()
     }
 }
 

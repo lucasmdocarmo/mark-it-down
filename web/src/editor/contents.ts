@@ -6,7 +6,7 @@ import { EditorState, type StateCommand, type Text, type Transaction, type Trans
 import { type Command, EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { collectContext } from "../render/context.ts";
 import { documentOpened } from "../render/diagrams/ended.ts";
-import type { Editor, Mode, OpenRequest, PageMessage, ViewState } from "../bridge.ts";
+import type { Editor, Mode, OpenRequest, PageMessage, ViewState, ProjectWords } from "../bridge.ts";
 import { type Doc, Documents, type Place, relayout } from "./documents.ts";
 import { Find } from "./find.ts";
 import type { FindRequest } from "./find-messages.ts";
@@ -14,6 +14,7 @@ import { Outline } from "./outline.ts";
 import { Preview } from "./preview/layer.ts";
 import { goTo } from "./preview/links.ts";
 import { retryMedia } from "./preview/media.ts";
+import { loadTex, tex, texLayer } from "./tex/load.ts";
 import { countWords } from "./words.ts";
 
 /** How long nothing may happen before the app hears about a new cursor or reading place, and a new word count. */
@@ -33,6 +34,10 @@ export class Contents implements Editor {
   readonly #outline: Outline;
   /** The open files in Markdown. Only they have an outline. */
   readonly #markdown = new Set<string>();
+  /** The open TeX files, whose words are counted without their commands. */
+  readonly #texFiles = new Set<string>();
+  /** What each TeX document can refer to, for completion. */
+  readonly #projects = new Map<string, ProjectWords>();
   #shown: Doc | null = null;
   /** Transactions the view has been given and that are not recorded yet. */
   #applying: readonly Transaction[] | null = null;
@@ -63,7 +68,9 @@ export class Contents implements Editor {
       theme,
     ], (kind, id) => {
       const preview = new Preview(kind, { id, post });
-      return (mode, doc) => mode === "preview" ? preview.layer(doc) : plainText;
+      const isTex = kind === "code:LaTeX" || kind === "code:BibTeX";
+      return (mode, doc) => mode === "preview" ? preview.layer(doc)
+        : isTex ? [plainText, texLayer(kind, () => this.#projects.get(id), doc)] : plainText;
     });
     this.#view = new EditorView({ parent, dispatchTransactions: (transactions) => this.#apply(transactions) });
     this.#view.scrollDOM.addEventListener("scroll", () => this.#scrolled());
@@ -76,6 +83,7 @@ export class Contents implements Editor {
   open(request: OpenRequest) {
     this.#docs.open(request);
     if (request.kind === "markdown") this.#markdown.add(request.id);
+    if (request.kind === "code:LaTeX") this.#texFiles.add(request.id);
     documentOpened();
   }
 
@@ -106,6 +114,14 @@ export class Contents implements Editor {
     if (this.#docs.get(id) === this.#shown) this.show(null);
     this.#docs.close(id);
     this.#markdown.delete(id);
+    this.#texFiles.delete(id);
+    this.#projects.delete(id);
+  }
+
+  setProject(id: string, words: Partial<ProjectWords>) {
+    this.#docs.get(id);
+    const had = this.#projects.get(id) ?? { labels: [], cites: [], files: [], macros: {}, commands: [], environments: [] };
+    this.#projects.set(id, { ...had, ...words });
   }
 
   setMode(id: string, mode: Mode) {
@@ -347,7 +363,12 @@ export class Contents implements Editor {
   #count() {
     clearTimeout(this.#counting);
     const { id, state } = this.#shown!;
-    const pieces = countWords(state.doc);
+    const isTex = this.#texFiles.has(id);
+    if (isTex && !tex) {
+      loadTex().then(() => { if (this.#shown?.id === id) this.#count(); }, () => {});
+      return;
+    }
+    const pieces = countWords(state.doc, isTex ? tex!.prose() : undefined);
     let words = 0;
     const slice = () => {
       const end = performance.now() + countingSlice;

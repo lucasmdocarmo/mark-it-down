@@ -105,11 +105,11 @@ public struct FileID: Hashable, Codable, Sendable {
     }
 
     /// A folder that is only in the cloud is treated as missing rather than fetched, which could take forever.
-    private static func withoutDownloading<T>(_ body: () -> T) -> T {
+    static func withoutDownloading<T>(_ body: () throws -> T) rethrows -> T {
         let before = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
         setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD,
                        IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
         defer { setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, before) }
-        return body()
+        return try body()
     }
 }

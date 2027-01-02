@@ -1,6 +1,7 @@
 import type { EditorState } from "@codemirror/state";
 import type { Token } from "markdown-it";
 import { readDocument, type RenderContext } from "../../render/context.ts";
+import { usedMacros } from "../../render/macros.ts";
 import { isDiagram } from "../../render/diagrams/index.ts";
 import { noteOf, parseBlock } from "../../render/markdown.ts";
 import { comment, isTag, tagsOf } from "../../render/tags.ts";
@@ -79,7 +80,7 @@ export class Planner {
       const from = starts[first], to = starts[last] + lines[last].length;
       const next = groups[i + 1]?.first ?? lines.length;
       const source = text.slice(from, to);
-      const same = this.#key(source, kind), count = seen.get(same) ?? 0;
+      const same = this.#key(source, kind, context.macros), count = seen.get(same) ?? 0;
       seen.set(same, count + 1);
       const key = `${count}\0${same}`;
       const body = this.#bodies.get(key) ?? readBody(source, first, kind, context);
@@ -112,10 +113,13 @@ export class Planner {
     }
   }
 
-  #key(source: string, kind: string): string {
+  #key(source: string, kind: string, macros: Record<string, string>): string {
     const { links, abbreviations, headings } = this.#versions;
     const needsLinks = source.includes("[") && kind !== "contents", needsHeadings = /\[toc\]/i.test(source);
-    return [kind, abbreviations, needsLinks ? links : "", needsHeadings ? headings : "", source].join("\0");
+    // A formula is drawn again when a macro that it uses is not as it was, and no other one is.
+    const needsMacros = /\$|\\[([]|math/.test(source);
+    const used = needsMacros ? JSON.stringify(usedMacros(source, macros)) : "";
+    return [kind, abbreviations, needsLinks ? links : "", needsHeadings ? headings : "", used, source].join("\0");
   }
 }
 

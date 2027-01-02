@@ -112,7 +112,7 @@ import WebKit
 
     func setMode(_ file: FileID, _ mode: ViewMode) async throws {
         let entry = try entry(file)
-        try await call("setMode", entry.id, mode.rawValue)
+        try await call("setMode", entry.id, mode.forPage.rawValue)
         // The page reports a new reading place, but not this.
         documents?.pageMode(mode, of: entry.file)
     }
@@ -148,6 +148,26 @@ import WebKit
     /// Puts the cursor into `line`, counted from 0, and the line at the top.
     func reveal(_ file: FileID, line: Int) async throws {
         try await call("reveal", try entry(file).id, line)
+    }
+
+    /// What completion offers in a TeX file. Only the lists that the page doesn't have are sent.
+    func setProject(_ file: FileID, _ words: TeXIndex) async throws {
+        let entry = try entry(file)
+        let last = entry.sending
+        // One after the other, each compared with what the one before it got to the page.
+        let sending = Task {
+            _ = await last?.result
+            let before = entry.words
+            // Long lists: not compared on the main thread.
+            let changed = try await offMain { words.changedWords(since: before) }
+            if !changed.isEmpty {
+                try check(entry)
+                try await call("setProject", entry.id, words.forPage(changed))
+            }
+            entry.words = words
+        }
+        entry.sending = sending
+        try await sending.value
     }
 
     /// Returns the version of the page's last change, once the mirror has it.
@@ -222,7 +242,7 @@ import WebKit
         case .view(let file, let view):
             documents?.pageReported(view, of: file)
             onMessage(.view(file, view))
-        case .stats, .found, .outline, .link, .askAccess:
+        case .stats, .found, .outline, .link, .askAccess, .formula:
             onMessage(message!)
         case nil:
             break
@@ -369,11 +389,31 @@ private final class OpenFile {
     let mirror: TextMirror
     /// The edits that arrive while the mirror is being set to a version the page answers with. Nil at other times.
     var held: [Edit]?
+    /// What the page was last told of the project.
+    var words: TeXIndex?
+    /// The latest telling of it.
+    var sending: Task<Void, any Error>?
 
     init(id: String, file: FileID, mirror: TextMirror) {
         self.id = id
         self.file = file
         self.mirror = mirror
+    }
+}
+
+private extension TeXIndex {
+    /// As `ProjectWords` in bridge.ts, with these of its lists.
+    func forPage(_ keys: Set<String>) -> [String: Any] {
+        var made: [String: Any] = [:]
+        if keys.contains("labels") { made["labels"] = labels }
+        if keys.contains("cites") {
+            made["cites"] = cites.map { ["key": $0.key, "title": $0.title, "author": $0.author, "year": $0.year] }
+        }
+        if keys.contains("files") { made["files"] = files }
+        if keys.contains("macros") { made["macros"] = macros }
+        if keys.contains("commands") { made["commands"] = commands }
+        if keys.contains("environments") { made["environments"] = environments }
+        return made
     }
 }
 

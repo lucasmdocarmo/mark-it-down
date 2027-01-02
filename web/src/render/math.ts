@@ -1,5 +1,6 @@
 import type { KatexOptions } from "katex";
 import { addLook } from "./look.ts";
+import { prepare, usesChemistry, withDollars } from "./macros.ts";
 import { problem } from "./problem.ts";
 
 /** Characters. A longer formula is shown as its source, because KaTeX can't be stopped once it has begun. */
@@ -23,6 +24,8 @@ const options: KatexOptions = {
 };
 
 let library: Promise<typeof import("katex")["default"]> | undefined;
+/** `\ce` and `\pu`, which add themselves to KaTeX. */
+let chemistry: Promise<unknown> | undefined;
 
 function load() {
   return library ??= Promise.all([import("katex"), styles()]).then(([{ default: katex }]) => katex);
@@ -40,34 +43,37 @@ function styles(): Promise<unknown> {
 }
 
 /**
- * How often macros may be replaced. A document's own macro can be nearly as long as the formula, and each use puts
- * all of it in, so the two are limited together.
- */
-function expansions(source: string): number {
-  const definesMacros = /\\(?:[gex]?def|let|futurelet|newcommand|renewcommand|providecommand)(?![a-zA-Z])/.test(source);
-  return definesMacros ? Math.min(1000, Math.max(20, Math.floor(100_000 / source.length))) : 1000;
-}
-
-/**
  * One formula, ready to put into the page: KaTeX's own elements, or one line about the mistake and the source.
  * `display` is a formula on a line of its own; it scrolls in its box if it is too wide. KaTeX is loaded on first use,
  * after that the result is there before the page is painted again. It must not go through `sanitize`, which would
- * remove the styles that KaTeX places everything with.
+ * remove the styles that KaTeX places everything with. `macros` are a project's or a document's own, by name with the
+ * `\`.
  */
-export async function mathFragment(source: string, display: boolean): Promise<DocumentFragment> {
+export async function mathFragment(
+  source: string, display: boolean, macros: Record<string, string> = {},
+): Promise<DocumentFragment> {
   if (source.length > longestFormula) return problem("This formula is too long to be shown.", source, !display);
   const katex = await load();
+  const ready = prepare(source, macros);
+  if (usesChemistry.test(source) || Object.keys(ready.macros).some((name) => usesChemistry.test(macros[name]))) {
+    await (chemistry ??= import("katex/contrib/mhchem"));
+  }
   addLook();
   const box = document.createElement(display ? "div" : "span");
   box.className = display ? "mid-math-display" : "mid-math";
   try {
     // Builds elements itself; no HTML is parsed.
-    katex.render(source, box, { ...options, displayMode: display, maxExpand: expansions(source) });
+    const own = ready.macros as KatexOptions["macros"];
+    katex.render(source, box, { ...options, displayMode: display, maxExpand: ready.maxExpand, macros: own });
   } catch {
-    return problem("This formula is too deep to be shown.", source, !display);
+    const why = ready.overspent() ? "This formula’s macros repeat too much to be shown."
+      : "This formula is too deep to be shown.";
+    return problem(why, source, !display);
   }
   const mistake = mistakeIn(box);
   if (mistake) return problem(mistake, source, !display);
+  // For copying it as it was written.
+  box.dataset.tex = withDollars(source, display);
   const result = document.createDocumentFragment();
   result.append(box);
   return result;
@@ -89,7 +95,7 @@ function mistakeIn(box: HTMLElement): string | null {
  * Puts formulas in the place of the code that math-rules.ts made for them, anywhere in a cleaned block. In a block
  * with very many of them it takes pauses, and leaves the rest as their source.
  */
-export async function drawMath(root: ParentNode): Promise<void> {
+export async function drawMath(root: ParentNode, macros?: Record<string, string>): Promise<void> {
   let left = mostInBlock;
   let start = performance.now();
   for (const code of root.querySelectorAll<HTMLElement>("code[class^=language-math]")) {
@@ -104,10 +110,19 @@ export async function drawMath(root: ParentNode): Promise<void> {
       place.replaceWith(problem("This part has too many formulas to show them all.", source, !isDisplay));
       return;
     }
-    place.replaceWith(await mathFragment(source, isDisplay));
+    place.replaceWith(await mathFragment(source, isDisplay, macros));
     if (performance.now() - start > turn) {
       await new Promise((resolve) => setTimeout(resolve));
       start = performance.now();
     }
+  }
+}
+
+const isDisplay = (code: Element) => code.className !== "language-math-inline";
+
+/** The formulas that are not drawn yet, written out with their dollar signs, for text that is copied. */
+export function writeMath(root: ParentNode): void {
+  for (const code of root.querySelectorAll("code[class^=language-math]")) {
+    code.textContent = withDollars(code.textContent, isDisplay(code));
   }
 }

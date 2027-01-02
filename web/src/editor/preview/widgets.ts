@@ -111,7 +111,7 @@ export class MarkupWidget extends LiveWidget {
     this.#addColor(box, codes);
     for (const code of codes) addCodeButtons(code.parentElement!);
     drawDiagrams(box, view);
-    void drawMath(box);
+    void drawMath(box, this.body.context.macros);
 
     const details = [...box.querySelectorAll("details")];
     if (this.#open?.length === details.length) details.forEach((element, i) => { element.open = this.#open![i]; });

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import MarkITDownCore
 
-private let ignoresCase = (try? FileManager.default.temporaryDirectory
+private let ignoresCase = (try? URL.testPlace
     .resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?.volumeSupportsCaseSensitiveNames == false
 
 private func realPath(_ url: URL) -> String {
@@ -51,10 +51,9 @@ func anotherLetterCaseIsTheSameFileInTheDisksSpelling() throws {
 }
 
 @Test func privateVarAndVarAreOne() throws {
-    let folder = try TemporaryFolder()
-    let file = try folder.file("a.md", "a")
-    let long = realPath(file)
-    try #require(long.hasPrefix("/private/var/"))
+    // One that every Mac has, so that nothing is written there.
+    let long = "/private/var/db/.AppleSetupDone"
+    try #require(FileManager.default.fileExists(atPath: long))
     #expect(FileID(URL(filePath: String(long.dropFirst("/private".count)))).path == long)
     #expect(FileID(URL(filePath: long)).path == long)
     #expect(FileID(URL(filePath: String(long.dropFirst("/private".count) + ".not"))).path == long + ".not")

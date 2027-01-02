@@ -643,3 +643,80 @@ private struct Seeded: RandomNumberGenerator {
     let saved = try JSONDecoder().decode(AppSession.self, from: JSONEncoder().encode(session))
     #expect(saved == session)
 }
+
+// MARK: - Names of saved folders
+
+@Test func aSavedFolderCanHaveAName() {
+    var session = AppSession()
+    session.setFolderName(FileID(a), "Thesis")
+    #expect(session.folderNames.isEmpty)
+    session.setFavorite(a, true)
+    session.setFolderName(FileID(a), "  Thesis ")
+    #expect(session.folderNames == [FileID(a): "Thesis"])
+    session.setFolderName(FileID(a), " ")
+    #expect(session.folderNames.isEmpty)
+    session.setFolderName(FileID(a), "Thesis")
+    session.setFavorite(a, false)
+    #expect(session.folderNames.isEmpty)
+    session.setFavorite(a, true)
+    session.setFolderName(FileID(a), "Thesis")
+    session.forget(FileID(a))
+    #expect(session.folderNames.isEmpty)
+}
+
+@Test func aNameFollowsItsFolder() {
+    var session = AppSession()
+    session.setFavorite(a, true)
+    session.setFolderName(FileID(a), "Thesis")
+    session.rename(FileID(a), to: FileID(c))
+    #expect(session.favorites == [FileID(c)] && session.folderNames == [FileID(c): "Thesis"])
+}
+
+@Test func aFoundFolderTakesThePlaceOfTheLostOne() {
+    var session = AppSession()
+    session.setFavorite(a, true)
+    session.setFavorite(b, true)
+    session.setFolderName(FileID(a), "Thesis")
+    session.replaceFavorite(FileID(a), with: FileID(c))
+    #expect(session.favorites == [FileID(c), FileID(b)] && session.folderNames == [FileID(c): "Thesis"])
+    // One that is saved already.
+    session.replaceFavorite(FileID(c), with: FileID(b))
+    #expect(session.favorites == [FileID(b)] && session.folderNames == [FileID(b): "Thesis"])
+}
+
+@Test func namesAreSavedAndDamagedOnesDropped() throws {
+    func named(_ order: [URL]) -> AppSession {
+        var session = AppSession()
+        session.setFavorite(b, true)
+        session.setFavorite(a, true)
+        for folder in order { session.setFolderName(FileID(folder), folder.lastPathComponent) }
+        return session
+    }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    let data = try encoder.encode(named([a, b]))
+    #expect(try encoder.encode(named([b, a])) == data)
+    let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let list = try #require(json["folderNames"] as? [[String: String]])
+    #expect(list.map { $0["folder"] } == ["/nonexistent/a", "/nonexistent/b"])
+    #expect(try JSONDecoder().decode(AppSession.self, from: data) == named([a, b]))
+
+    func opened(_ json: String) throws -> AppSession {
+        try JSONDecoder().decode(AppSession.self, from: Data(json.utf8))
+    }
+    let old = try opened(#"{"favorites": [{"path": "/nonexistent/a"}]}"#)
+    #expect(old.favorites == [FileID(a)] && old.folderNames.isEmpty)
+    let damaged = try opened(#"""
+        {"favorites": [{"path": "/nonexistent/a"}], "folderNames": [{"folder": "/nonexistent/a", "name": "Thesis"},
+         {"name": 3}, 7, {"folder": "/nonexistent/b", "name": "Not saved"}]}
+        """#)
+    #expect(damaged.folderNames == [FileID(a): "Thesis"])
+}
+
+@Test func theAnswerAboutTectonicIsKept() throws {
+    var session = AppSession()
+    #expect(session.preferences.tectonicMayDownload == nil)
+    session.preferences.tectonicMayDownload = false
+    let back = try JSONDecoder().decode(AppSession.self, from: JSONEncoder().encode(session))
+    #expect(back.preferences.tectonicMayDownload == false)
+}

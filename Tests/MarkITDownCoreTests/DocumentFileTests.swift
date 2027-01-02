@@ -4,7 +4,7 @@ import Testing
 
 /// A folder for one test, removed with everything in it even when a test took its permissions away.
 final class TemporaryFolder {
-    let url = FileManager.default.temporaryDirectory.appending(path: "MarkITDownTests-\(UUID().uuidString)")
+    let url = URL.testPlace.appending(path: "MarkITDownTests-\(UUID().uuidString)")
 
     init() throws {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)

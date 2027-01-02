@@ -81,8 +81,9 @@ import MarkITDownCore
     try await desk.picture(window).representation(using: .png, properties: [:])?.write(to: pictures.appending(path: "panes.png"))
 
     desk.app.openFolder(desk.work, in: third.id)
-    context.check("all panes change the folder together", window.panes.panes.allSatisfy { $0.currentFolder == desk.work })
-    desk.app.openFolder(desk.docs, in: window.id)
+    context.check("a pane changes its folder alone",
+                  window.panes.panes.map(\.currentFolder) == [desk.docs, desk.docs, desk.work])
+    desk.app.openFolder(desk.docs, in: third.id)
 
     choose("No Split", in: window.menuItems(for: nil))
     let isOne = await desk.until { window.panes.panes.count == 1 && desk.app.windows.count == 1 }

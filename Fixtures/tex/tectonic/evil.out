@@ -1,0 +1,14 @@
+note: "version 2" Tectonic command-line interface activated
+note: using only cached resource files
+note: Running TeX ...
+warning: open of input /trial/outside/secret.txt failed
+caused by: Operation not permitted (os error 1)
+warning: evil.tex:5: runsystem(/usr/bin/touch made18)...disabled.
+note: Rerunning TeX because "evil.aux" changed ...
+warning: open of input /trial/outside/secret.txt failed
+caused by: Operation not permitted (os error 1)
+warning: evil.tex:5: runsystem(/usr/bin/touch made18)...disabled.
+note: Running xdvipdfmx ...
+note: Writing `evil.synctex.gz` (409 B)
+note: Writing `/trial/outside/made.txt` (2 B)
+error: Operation not permitted (os error 1)

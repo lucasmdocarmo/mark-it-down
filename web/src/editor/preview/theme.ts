@@ -36,7 +36,7 @@ export const plainTheme: Extension = EditorView.theme({
 
 /** Colors of code, dark enough on white and light enough on black for small letters. */
 const letter = (color: string) => ({ color: `color-mix(in srgb, -apple-system-${color} 72%, CanvasText)` });
-const colors: Rules = {
+export const colors: Rules = {
   ".tok-comment": { color: quiet },
   ".tok-meta": { color: quiet },
   ".tok-keyword": letter("pink"),

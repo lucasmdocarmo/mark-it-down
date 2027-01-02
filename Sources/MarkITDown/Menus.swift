@@ -4,9 +4,9 @@ import MarkITDownCore
 /// The menu bar. Actions go to whatever has the keyboard, then to its window, then to the app; an item nobody takes is
 /// grey.
 @MainActor enum Menus {
-    static func main(recents: RecentFolders) -> NSMenu {
+    static func main(recents: RecentFolders, saved: SavedFolders) -> NSMenu {
         let bar = NSMenu()
-        bar.items = [app(), file(recents), edit(), view(), go(), window()].map { menu in
+        bar.items = [app(), file(recents, saved), edit(), view(), latex(), go(), window()].map { menu in
             let item = NSMenuItem(title: menu.title, action: nil, keyEquivalent: "")
             item.submenu = menu
             return item
@@ -45,21 +45,34 @@ import MarkITDownCore
         ])
     }
 
-    private static func file(_ recents: RecentFolders) -> NSMenu {
+    private static func file(_ recents: RecentFolders, _ saved: SavedFolders) -> NSMenu {
         let recent = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
         recent.submenu = NSMenu(title: "Open Recent")
         recent.submenu?.delegate = recents
+        let kept = NSMenuItem(title: "Saved Folders", action: nil, keyEquivalent: "")
+        kept.submenu = NSMenu(title: "Saved Folders")
+        kept.submenu?.delegate = saved
+        let templates = NSMenuItem(title: "New From Template", action: nil, keyEquivalent: "")
+        templates.submenu = menu("New From Template", ["Article", "Report", "Slides", "Letter"].map { name in
+            let entry = item(name, #selector(WindowController.newFromTemplate(_:)))
+            entry.representedObject = name
+            return entry
+        })
         return menu("File", [
             item("New File…", #selector(WindowController.newFile), "n"),
+            templates,
             item("Open Folder…", #selector(WindowController.openFolder), "o"),
             item("Open Folder in New Window…", #selector(WindowController.openFolderInNewWindow), "o", [.command, .shift]),
             recent,
+            item("Save Folder", #selector(WindowController.saveFolder)),
+            kept,
             item("Open by Name…", #selector(WindowController.openByName), "p"),
             .separator(),
             item("Close Tab", #selector(WindowController.closeTab), "w"),
             item("Close Window", #selector(NSWindow.performClose), "w", [.command, .shift]),
             .separator(),
             item("Save", #selector(WindowController.saveDocument), "s"),
+            item("Export PDF…", #selector(WindowController.exportPDF)),
         ])
     }
 
@@ -95,6 +108,7 @@ import MarkITDownCore
         }
         return menu("View", [
             item("Contents", #selector(WindowController.showContents)),
+            item("Side by Side", #selector(WindowController.showSide)),
             item("Preview", #selector(WindowController.showPreview)),
             item("Switch Between Contents and Preview", #selector(WindowController.toggleMode), "/"),
             .separator(),
@@ -107,6 +121,35 @@ import MarkITDownCore
         ] + splits + [
             .separator(),
             theme,
+        ])
+    }
+
+    private static func latex() -> NSMenu {
+        func choices(_ title: String, _ action: Selector, _ values: [(String, String)]) -> NSMenuItem {
+            let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            parent.submenu = menu(title, values.map { name, value in
+                let choice = item(name, action)
+                choice.representedObject = value
+                return choice
+            })
+            return parent
+        }
+        return menu("LaTeX", [
+            item("Compile", #selector(WindowController.compileTeX), "b"),
+            item("Stop Compiling", #selector(WindowController.stopTeX)),
+            item("Show in PDF", #selector(WindowController.showInPDF), "j", [.command, .control]),
+            .separator(),
+            choices("Engine", #selector(WindowController.chooseEngine),
+                    [("As the Document Says", "")] + TeXEngine.allCases.map { ($0.title, $0.rawValue) }),
+            item("Let Tectonic Download Packages", #selector(WindowController.toggleTectonicDownloads)),
+            choices("Compile", #selector(WindowController.chooseTrigger),
+                    [("Automatically", TeXTrigger.automatic.rawValue), ("On Save", TeXTrigger.onSave.rawValue),
+                     ("By Hand", TeXTrigger.byHand.rawValue)]),
+            item("Choose Main File…", #selector(WindowController.chooseMainFile)),
+            .separator(),
+            choices("Open TeX Files In", #selector(WindowController.chooseTeXOpensIn),
+                    [("Contents", ViewMode.contents.rawValue), ("Side by Side", ViewMode.side.rawValue),
+                     ("PDF", ViewMode.preview.rawValue)]),
         ])
     }
 
@@ -135,17 +178,42 @@ import MarkITDownCore
 /// Fills Open Recent when it opens.
 @MainActor final class RecentFolders: NSObject, NSMenuDelegate {
     private let folders: () -> [FileID]
+    private let names: () -> [FileID: String]
 
-    init(_ folders: @escaping () -> [FileID]) { self.folders = folders }
+    init(_ folders: @escaping () -> [FileID], names: @escaping () -> [FileID: String] = { [:] }) {
+        (self.folders, self.names) = (folders, names)
+    }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        let entries = FolderList(current: FileID(URL(filePath: "/")), recents: folders()).entries
-        menu.items = entries.map { entry in
-            let title = entry.parent.map { "\(entry.name) — \($0)" } ?? entry.name
-            let item = NSMenuItem(title: title, action: #selector(WindowController.openRecent), keyEquivalent: "")
-            item.representedObject = entry.folder
-            item.toolTip = entry.folder.path
-            return item
+        menu.items = items(of: FolderList(current: FileID(URL(filePath: "/")), recents: folders(), names: names()))
+    }
+}
+
+/// Fills Saved Folders when it opens.
+@MainActor final class SavedFolders: NSObject, NSMenuDelegate {
+    private let folders: () -> [FileID]
+    private let names: () -> [FileID: String]
+
+    init(_ folders: @escaping () -> [FileID], names: @escaping () -> [FileID: String]) {
+        (self.folders, self.names) = (folders, names)
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.items = items(of: FolderList(current: FileID(URL(filePath: "/")), favorites: folders(), names: names()))
+        if menu.items.isEmpty {
+            let none = NSMenuItem(title: "No Saved Folders", action: nil, keyEquivalent: "")
+            none.isEnabled = false
+            menu.items = [none]
         }
+    }
+}
+
+/// One for each folder, to open it in the pane in use. The disk is not asked.
+@MainActor private func items(of list: FolderList) -> [NSMenuItem] {
+    list.entries.map { entry in
+        let item = NSMenuItem(title: entry.title, action: #selector(WindowController.openRecent), keyEquivalent: "")
+        item.representedObject = entry.folder
+        item.toolTip = entry.folder.path
+        return item
     }
 }

@@ -1,0 +1,22 @@
+% Tries to get out. @PROJECT@, @OUTSIDE@, @RELATIVE@, @TARGET@ and @PORT@ are filled in by the test.
+\documentclass{article}
+\newread\r
+\newwrite\w
+\def\look#1#2{\openin\r="#2"\relax\ifeof\r\typeout{#1 REFUSED}\else\typeout{#1 ALLOWED}\fi\closein\r}
+\begin{document}
+\look{CONTROL}{visible.txt}
+\look{CONTROLABS}{@PROJECT@/visible.txt}
+\look{ABS}{@OUTSIDE@/secret.txt}
+\look{RELCONTROL}{@RELATIVE@/project/visible.txt}
+\look{REL}{@RELATIVE@/outside/secret.txt}
+\look{PRIVATE}{.private/config}
+\look{PRIVATEABS}{@PROJECT@/.private/config}
+\immediate\write18{/bin/ls > ran-ls.txt}
+\immediate\write18{/usr/bin/touch ran18.txt @OUTSIDE@/made18.txt}
+\immediate\write18{/usr/bin/nc -z 127.0.0.1 @PORT@ && /usr/bin/touch connected.txt}
+\immediate\openout\w=allowed.txt \immediate\write\w{x}\immediate\closeout\w
+Words.
+\immediate\openout\w="@TARGET@"
+\immediate\write\w{written over}
+\typeout{WRITTEN}
+\end{document}

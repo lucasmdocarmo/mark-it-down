@@ -6,6 +6,7 @@ web/dist/
 web/.npm-cache/
 .superpowers/
 .claude/
+docs/backlog.md
 docs/future-enhancements.md
 docs/superpowers/
 docs/mockups/

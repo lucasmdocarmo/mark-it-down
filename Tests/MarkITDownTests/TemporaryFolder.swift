@@ -3,7 +3,7 @@ import Testing
 
 /// Removes itself with all that is in it.
 final class TemporaryFolder {
-    let url = FileManager.default.temporaryDirectory.appending(path: "MarkITDownTests-\(UUID().uuidString)")
+    let url = URL.testPlace.appending(path: "MarkITDownTests-\(UUID().uuidString)")
 
     init() throws {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)

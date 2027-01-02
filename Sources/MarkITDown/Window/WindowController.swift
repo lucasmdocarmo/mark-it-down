@@ -10,6 +10,10 @@ import MarkITDownCore
     let bar: TabBarView
     /// The first pane's, for all of them.
     let sidebar: SidebarView
+    /// This pane's own, which the sidebar shows while it is in use.
+    let tree: FolderTreeView
+    /// The folder in it.
+    private var treeFolder: FileID?
     let content: WindowContent
     let panes: PaneView
     /// The first pane, for all others.
@@ -28,11 +32,30 @@ import MarkITDownCore
     /// Whose headings the sidebar shows.
     var outlined: FileID?
     var headings: [Heading] = []
+    /// Nil but for a TeX outline. See `OutlineView.cursorRow`.
+    var outlineCursor: Int??
+    /// What was read of the shown TeX file's project.
+    var reading = TeXReading()
     /// Where in a file a link leads to, until the file is in the page.
     var goal: (file: FileID, fragment: String)?
+    /// The line a jump wants, counted from 0, once the page has its file.
+    var lineGoal: (file: FileID, line: Int)?
     /// Its Preview had to be ended.
     var slowPreview: FileID?
     private var watch: Task<Void, Never>?
+    /// The compiling behind the PDF side, while there is one.
+    var texJob: TeXJob?
+    /// The TeX file, and the folder, whose project was asked for; and how often one was.
+    var texAsked: (file: FileID, folder: FileID)?
+    /// Where the PDFs of the last few projects were looked at here, by main file, the oldest first.
+    var texPlaces: [(main: FileID, place: PDFSide.Place)] = []
+    var texLookups = 0
+    /// No project was found for it, so a save can change the answer.
+    var texHasNone = false
+    /// The view that ⌘/ goes back to.
+    private var lastOtherView: ViewMode?
+    /// Closed, so nothing of TeX is started any more.
+    private var isEnded = false
 
     /// What was shown last, to tell what is new.
     private var shown: WindowState?
@@ -61,6 +84,7 @@ import MarkITDownCore
         bar = TabBarView(windowID: state.id)
         let ownSidebar = SidebarView(folders: FolderList(current: state.current))
         sidebar = first?.sidebar ?? ownSidebar
+        tree = ownSidebar.tree
         let places = PagePlaces()
         files = FileSchemeHandler { places.find($0) }
         web = EditorWebView(files: files, loadsWebMedia: app.session.preferences.webMedia)
@@ -76,6 +100,8 @@ import MarkITDownCore
         content.sidebarButton.action = #selector(toggleSidebar)
         content.onFiles = { [unowned self] in open(dropped: $0) }
         web.onFiles = { [unowned self] in open(dropped: $0) }
+        web.onCopy = { app.outside.copy($0) }
+        web.pdfTarget = { [weak self] in self?.activeFile.map { self?.hasSide($0) == true } == true ? self : nil }
         content.onTab = { [unowned self] in apply(.receive($0, at: .between(before: nil))) }
         bar.moreItems = { [unowned self] in menuItems(for: $0) }
         if let window = super.window as? AppWindow { setUp(window, state) }
@@ -88,6 +114,7 @@ import MarkITDownCore
         if first == nil { sidebar.delegate = self }
         bar.onAction = { [unowned self] in apply($0) }
         page.header.onMode = { [unowned self] in setMode($0) }
+        page.header.onFolder = { [unowned self] in offerFolders() }
         bridge.onMessage = { [unowned self] in receive($0) }
         bridge.onEnd = { [unowned self] in restorePage() }
         places.find = { [weak self] id in
@@ -95,6 +122,9 @@ import MarkITDownCore
             return (file.url, app.folder(of: file))
         }
         setUpFinding()
+        page.share = app.session.texDivider
+        page.onShare = { [unowned app] in app.noteDivider($0) }
+        page.onTextWidth = { [unowned self] in setTextMargin() }
         watch = watchPage()
     }
 
@@ -123,10 +153,12 @@ import MarkITDownCore
     }
 
     var host: WindowController { first ?? self }
-    private var isFocused: Bool { panes.focused === self }
+    var isFocused: Bool { panes.focused === self }
 
     /// Its documents are closed already.
     func end() {
+        isEnded = true
+        dropTeX()
         watch?.cancel()
         switcher.cancel()
         closeNames()
@@ -150,30 +182,35 @@ import MarkITDownCore
         guard let state, let workspace else { return }
         let session = app.session, unsaved = Set(app.documents.unsaved())
         if shown?.current != state.current { closeNames() }
-        if first == nil {
-            sidebar.folders = FolderList(current: state.current, favorites: session.favorites, recents: session.recents,
-                                         unsaved: folders(holding: unsaved))
-            if shown?.current != state.current {
-                sidebar.tree.show(state.current, options: session.preferences.listing, expanded: workspace.expanded)
-            }
-            sidebar.tree.setOptions(session.preferences.listing)
-        }
         bar.show(workspace.strip, changed: unsaved)
         // Only what is new, or this would undo a drag of the edge that is still going on.
         if shown?.shownSidebarWidth != state.shownSidebarWidth { container.sidebarWidth = state.shownSidebarWidth }
 
         if isFocused {
-            sidebar.tree.activeFile = activeFile
-            window?.title = activeFile?.url.lastPathComponent ?? state.current.url.lastPathComponent
+            sidebar.use(tree)
+            sidebar.folders = FolderList(current: state.current, favorites: session.favorites, recents: session.recents,
+                                         unsaved: folders(holding: unsaved), names: session.folderNames)
+            if treeFolder != state.current {
+                // First, as showing it can change the session and so come here again.
+                treeFolder = state.current
+                tree.show(state.current, options: session.preferences.listing, expanded: workspace.expanded)
+            }
+            tree.setOptions(session.preferences.listing)
+            tree.activeFile = activeFile
+            window?.title = activeFile?.url.lastPathComponent ?? name(of: state.current)
         }
         window?.isDocumentEdited = panes.panes.contains { !unsaved.isDisjoint(with: session.openFiles(in: $0.id)) }
         if shown.flatMap({ $0.workspaces[$0.current]?.strip.activeFile }) != activeFile {
             failed = nil
             page.header.wordCount = nil
             // Until those of the next file come, or the sidebar would jump.
-            if activeFile.map(isMarkdown) != true { showOutline([], of: nil) }
+            // Nor between two files of one TeX project, which have the same.
+            if activeFile.map({ isMarkdown($0) || reading.index?.reaches($0) == true }) != true {
+                showOutline([], of: nil)
+            }
         }
         shown = state
+        if !isEnded { showTeX() }
         showHeader()
         showFile()
     }
@@ -185,18 +222,31 @@ import MarkITDownCore
     }
 
     func showHeader() {
-        let header = page.header, isNew = header.isHidden != (activeFile == nil)
-        header.isHidden = activeFile == nil
+        let header = page.header, folder = panes.panes.count > 1 ? currentFolder : nil
+        header.folderName = folder.map(name(of:))
+        header.folder.toolTip = folder?.path
+        header.hasFile = activeFile != nil
+        // A pane of a split names its folder also while it has no file.
+        let isHidden = activeFile == nil && folder == nil, isNew = header.isHidden != isHidden
+        header.isHidden = isHidden
         if isNew { page.needsLayout = true }
         guard let file = activeFile else { return page.ask(nil) { _ in } }
         let view = view(of: file), reason = app.documents.readOnlyReason(file)
-        header.mode = view.mode
+        if page.side == nil {
+            header.mode = view.mode
+        } else {
+            page.sideMode = view.mode
+            header.mode = page.shownMode
+        }
+        moveKeyboard()
         header.setLock(view.readOnly || reason != nil, reason: reason)
 
         var question = ConflictBar.Question(app.documents.status(file))
         if question == nil, let needsUTF8, needsUTF8.file == file { question = .needsUTF8(needsUTF8.reason) }
         if question == nil, slowPreview == file { question = .slowPreview }
-        page.finder.canReplace = view.mode == .contents && !view.readOnly && reason == nil
+        page.finder.canReplace = view.mode != .preview && !view.readOnly && reason == nil
+        // There is nothing to search beside a PDF that stands alone.
+        if showsPDFAlone, page.showsFinder { page.finder.close() }
         page.ask(question) { [unowned self] in answer($0, about: file) }
     }
 
@@ -204,13 +254,22 @@ import MarkITDownCore
     private func view(of file: FileID) -> ViewState {
         if let view = workspace?.views[file] { return view }
         let preferences = app.session.preferences
-        return ViewState(mode: isMarkdown(file) ? preferences.markdownOpensIn : preferences.otherOpensIn)
+        return ViewState(mode: isMarkdown(file) ? preferences.markdownOpensIn
+            : hasSide(file) ? preferences.texOpensIn : preferences.otherOpensIn)
+    }
+
+    /// The page knows nothing of the PDF, which is not its to show: for a TeX file it has the contents.
+    private func viewForPage(of file: FileID) -> ViewState {
+        var view = view(of: file)
+        if hasSide(file) { view.mode = .contents }
+        return view
     }
 
     private func isMarkdown(_ file: FileID) -> Bool { TextKind.kind(ofName: file.url.lastPathComponent) == .markdown }
 
     func mode(of file: FileID) -> ViewMode { view(of: file).mode }
     func topLine(of file: FileID) -> Int { view(of: file).topLine }
+    func cursor(of file: FileID) -> Int { view(of: file).head }
 
     /// Only notes it; the page is told by the caller.
     func show(_ mode: ViewMode, of file: FileID) {
@@ -222,7 +281,12 @@ import MarkITDownCore
     private func show(_ mode: LayoutMode) {
         page.margin = mode.margin
         page.header.showsWordCount = mode.showsWordCount
-        web.setMargin(mode.margin)
+        setTextMargin()
+    }
+
+    /// Beside a PDF the text has less room than the page.
+    private func setTextMargin() {
+        web.setMargin(page.textWidth.map(LayoutMode.margin(room:)) ?? container.mode.margin)
     }
 
     private func noteLayout() {
@@ -243,6 +307,7 @@ import MarkITDownCore
         guard file != fileInPage else {
             page.say(nil)
             goToGoal()
+            goToLine()
             return giveKeyboard(to: file)
         }
         guard file != failed, !isRestoring, !bridge.hasEnded, !app.inTransit.contains(file), opening.insert(file).inserted else { return }
@@ -258,7 +323,7 @@ import MarkITDownCore
     private func giveKeyboard(to file: FileID) {
         guard picked == file else { return }
         picked = nil
-        if !(window?.firstResponder is NSText), !host.container.showsFolderMenu { window?.makeFirstResponder(web) }
+        if !(window?.firstResponder is NSText), !host.container.showsFolderMenu { window?.makeFirstResponder(keyboardView) }
     }
 
     private func bring(_ file: FileID) async {
@@ -272,7 +337,7 @@ import MarkITDownCore
             if file == activeFile, file != fileInPage, file != failed { page.say("Loading…") }
         }
         defer { slow.cancel() }
-        await app.documents.open(file, in: bridge, view: view(of: file))
+        await app.documents.open(file, in: bridge, view: viewForPage(of: file))
         guard file == activeFile, !app.inTransit.contains(file), !bridge.hasEnded else { return }
         if await putInPage(file) { return }
         // Its tab came here while it was being read. This waits for that; the text is in the other window's page then.
@@ -305,18 +370,21 @@ import MarkITDownCore
         if inPage != file {
             inPage = file
             page.finder.fileChanged()
+            readTeX()
         }
         return true
     }
 
     private func emptyPage() {
         inPage = nil
+        stopReadingTeX()
         showOutline([], of: nil)
         // Without a page there is no text in it either.
         Task { try? await bridge.show(nil) }
     }
 
     func documentChanged(_ file: FileID) {
+        lookForProjectAgain(file)
         if failed == file { failed = nil }
         if needsUTF8?.file == file { needsUTF8 = nil }
     }
@@ -340,15 +408,17 @@ import MarkITDownCore
 
     private func receive(_ message: EditorMessage) {
         switch message {
-        case .ready: web.setMargin(container.mode.margin)
+        case .ready: setTextMargin()
         case .view(let file, let view):
             note(view, of: file)
-            if file == outlined, isFocused { sidebar.outline.topLine = view.topLine }
+            if outlineCursor != nil { markCursor(view.head, of: file) }
+            else if file == outlined, isFocused { sidebar.outline.topLine = view.topLine }
         case .outline(let file, let headings):
             if file == activeFile { showOutline(headings, of: file, topLine: view(of: file).topLine) }
         case .found(let file, let report): if file == fileInPage { page.finder.show(report) }
         case .link(let file, let href): follow(href, from: file)
         case .askAccess(let file, let path): askAccess(path, from: file)
+        case .formula(_, let latex): web.formula = latex
         case .stats(let file, let words): if file == activeFile { page.header.wordCount = words }
         case .edit(let file, _, _, _): app.noteEdit(of: file)
         }
@@ -356,27 +426,33 @@ import MarkITDownCore
 
     func setMode(_ mode: ViewMode) {
         guard let file = activeFile else { return }
-        guard self.mode(of: file) != mode else { return }
+        let old = self.mode(of: file)
+        guard old != mode else { return }
         if slowPreview == file { slowPreview = nil }
+        if hasSide(file) { lastOtherView = mode == .contents ? old : mode }
         show(mode, of: file)
+        let told = hasSide(file) ? .contents : mode
         Task {
             // Not open yet: then it opens in this mode.
-            guard (try? await bridge.setMode(file, mode)) != nil, let view = try? await bridge.view(file) else { return }
+            guard (try? await bridge.setMode(file, told)) != nil, let view = try? await bridge.view(file) else { return }
             app.documents.pageReported(view, of: file)
             note(view, of: file)
         }
     }
 
-    /// The page says read-only of files that are only locked, too. The session keeps the owner's choice.
+    /// The page says read-only of files that are only locked, too, and Contents of a TeX file in any of its views. The
+    /// session keeps the owner's choices.
     private func note(_ view: ViewState, of file: FileID) {
         var view = view
-        view.readOnly = self.view(of: file).readOnly
+        let kept = self.view(of: file)
+        view.readOnly = kept.readOnly
+        if hasSide(file) || kept.mode == .side { view.mode = kept.mode }
         app.note(view, of: file)
     }
 
     /// Whether what the owner does to the text now reaches the file whose tab is in front.
     var canType: Bool {
-        guard let file = activeFile, file == fileInPage, isSwitching == 0 else { return false }
+        guard let file = activeFile, file == fileInPage, isSwitching == 0, !showsPDFAlone else { return false }
         return app.documents.readOnlyReason(file) == nil && !view(of: file).readOnly
     }
 
@@ -443,6 +519,7 @@ import MarkITDownCore
 
     /// Folders are switched to, text files opened. Asked elsewhere, as the disk may be slow.
     private func open(dropped urls: [URL]) {
+        panes.focus(self)
         Task {
             let found = try? await offMain {
                 let files = urls.map { FileID(($0 as NSURL).filePathURL ?? $0) }
@@ -495,11 +572,12 @@ extension WindowController: SidebarDelegate {
     }
 
     func sidebar(_ sidebar: SidebarView, didSetExpanded folder: FileID, _ isExpanded: Bool) {
-        app.change { $0.setExpanded(folder, isExpanded, in: id) }
+        let pane = panes.focused ?? self
+        app.change { $0.setExpanded(folder, isExpanded, in: pane.id) }
     }
 
     func sidebar(_ sidebar: SidebarView, choose folder: FileID, inNewWindow: Bool) {
-        if inNewWindow { app.newWindow(folder: folder) } else { app.openFolder(folder, in: id) }
+        if inNewWindow { app.newWindow(folder: folder) } else { app.openFolder(folder, in: panes.focused?.id ?? id) }
     }
 
     func sidebar(_ sidebar: SidebarView, setFavorite folder: FileID, _ isFavorite: Bool) {
@@ -508,9 +586,28 @@ extension WindowController: SidebarDelegate {
 
     func sidebar(_ sidebar: SidebarView, forget folder: FileID) { app.change { $0.forget(folder) } }
 
+    func sidebar(_ sidebar: SidebarView, rename folder: FileID) {
+        guard window?.attachedSheet == nil else { return }
+        Task {
+            let now = name(of: folder)
+            // Left as it is, the folder's own name would be kept as a given one.
+            guard let typed = await app.outside.nameFolder(now, window), typed != now else { return }
+            // The own name typed over a given one is not stored either, so that the name goes on following the folder.
+            let isOwn = typed.trimmingCharacters(in: .whitespacesAndNewlines) == folder.url.lastPathComponent
+            app.change { $0.setFolderName(folder, isOwn ? nil : typed) }
+        }
+    }
+
+    func sidebar(_ sidebar: SidebarView, locate folder: FileID) {
+        let pane = (panes.focused ?? self).id
+        app.outside.chooseFolder(window) { [weak self] url in self?.app.replaceSavedFolder(folder, with: url, in: pane) }
+    }
+
     func sidebar(_ sidebar: SidebarView, newFileIn folder: FileID?) { (panes.focused ?? self).makeFile(in: folder) }
 
-    func sidebarOpenFolder(_ sidebar: SidebarView, inNewWindow: Bool) { chooseFolder(inNewWindow: inNewWindow) }
+    func sidebarOpenFolder(_ sidebar: SidebarView, inNewWindow: Bool) {
+        (panes.focused ?? self).chooseFolder(inNewWindow: inNewWindow)
+    }
 
     private func chooseFolder(inNewWindow: Bool) {
         app.outside.chooseFolder(window) { [weak self] url in
@@ -544,7 +641,7 @@ extension WindowController: NSMenuItemValidation {
                 do {
                     let url = try FileOperations.newFile(in: folder.url, named: name)
                     guard app.windows[id] === self else { return }
-                    sidebar.tree.refresh(folder)
+                    tree.refresh(folder)
                     // Such as an empty picture: nothing here could show it.
                     guard TextKind.isText(url) else { return }
                     let file = FileID(url)
@@ -556,6 +653,16 @@ extension WindowController: NSMenuItemValidation {
                 } catch { problem = error.localizedDescription }
             }
         }
+    }
+
+    @objc func newFromTemplate(_ sender: NSMenuItem) {
+        if let template = sender.representedObject as? String { app.newFromTemplate(template, in: id) }
+    }
+
+    @objc func saveFolder(_ sender: Any?) {
+        guard let folder = currentFolder else { return }
+        let isSaved = app.session.favorites.contains(folder)
+        app.change { $0.setFavorite(folder.url, !isSaved) }
     }
 
     @objc func openRecent(_ sender: NSMenuItem) {
@@ -572,8 +679,8 @@ extension WindowController: NSMenuItemValidation {
         guard window?.attachedSheet == nil else { return }
         guard let file = activeFile else {
             guard panes.panes.count > 1 else { window?.performClose(sender); return }
-            // The first one has the sidebar, so the last one goes for it, and its tabs come over.
-            let pane = first == nil ? panes.panes.last! : self
+            // The first one has the sidebar, so the one beside it goes for it, and its folder and tabs come over.
+            let pane = first == nil ? panes.panes[1] : self
             Task { await app.join(pane.id) }
             return
         }
@@ -582,10 +689,14 @@ extension WindowController: NSMenuItemValidation {
 
     @objc func showContents(_ sender: Any?) { setMode(.contents) }
     @objc func showPreview(_ sender: Any?) { setMode(.preview) }
+    @objc func showSide(_ sender: Any?) { if page.side != nil, page.isWide { setMode(.side) } }
 
     @objc func toggleMode(_ sender: Any?) {
         guard let file = activeFile else { return }
-        setMode(view(of: file).mode == .contents ? .preview : .contents)
+        guard hasSide(file) else { return setMode(view(of: file).mode == .contents ? .preview : .contents) }
+        guard page.shownMode == .contents else { return setMode(.contents) }
+        let other = lastOtherView ?? .side
+        setMode(other == .side && !page.isWide ? .preview : other)
     }
 
     @objc func toggleReadOnly(_ sender: Any?) {
@@ -616,6 +727,34 @@ extension WindowController: NSMenuItemValidation {
         apply(.select(strip.items[(now + step + strip.items.count) % strip.items.count].id))
     }
 
+    /// The LaTeX menu is for TeX files only, and most of it for one whose project is there.
+    private func validateTeX(_ item: NSMenuItem, for file: FileID?) -> Bool {
+        let isTeX = file.map(hasSide) ?? false, job = isTeX ? texJob : nil
+        let value = item.representedObject as? String
+        func check(_ isOn: Bool) { item.state = isOn ? .on : .off }
+        switch item.action {
+        case #selector(chooseMainFile): return isTeX
+        case #selector(chooseTeXOpensIn):
+            check(value == app.session.preferences.texOpensIn.rawValue)
+            return isTeX
+        case #selector(chooseEngine):
+            check(job != nil && value == job?.settings.engine?.rawValue ?? "")
+            if let engine = value.flatMap(TeXEngine.init), engine != .tectonic {
+                item.title = app.tex?.hasTeXLive == false ? "\(engine.title) (TeX Live isn’t installed)" : engine.title
+            }
+        // The answer can be taken back from any file.
+        case #selector(toggleTectonicDownloads):
+            check(app.session.preferences.tectonicMayDownload == true)
+            return true
+        case #selector(chooseTrigger): check(value == job?.settings.trigger.rawValue)
+        case #selector(stopTeX): return job.map { $0.phase != .idle } ?? false
+        case #selector(showInPDF): return job?.shown != nil && file == fileInPage
+        case #selector(exportPDF): return job?.shown?.pdf != nil
+        default: break
+        }
+        return job != nil
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let state, let strip = workspace?.strip else { return false }
         let file = strip.activeFile, listing = app.session.preferences.listing
@@ -623,10 +762,18 @@ extension WindowController: NSMenuItemValidation {
         switch item.action {
         case #selector(saveDocument): return file.map { !app.documents.unsaved(in: [$0]).isEmpty } ?? false
         case #selector(closeTab): item.title = file != nil ? "Close Tab" : panes.panes.count > 1 ? "Close Pane" : "Close Window"
-        case #selector(showContents), #selector(showPreview):
-            check(file.map { view(of: $0).mode } == (item.action == #selector(showContents) ? .contents : .preview))
-            return file != nil
+        case #selector(showContents), #selector(showPreview), #selector(showSide):
+            let isTeX = file.map(hasSide) ?? false
+            if item.action == #selector(showPreview) { item.title = isTeX ? "PDF" : "Preview" }
+            let wanted: ViewMode = item.action == #selector(showContents) ? .contents
+                : item.action == #selector(showSide) ? .side : .preview
+            check(file.map { isTeX ? page.shownMode : view(of: $0).mode } == wanted)
+            return item.action == #selector(showSide) ? isTeX && page.isWide : file != nil
         case #selector(toggleMode): return file != nil
+        case #selector(compileTeX), #selector(stopTeX), #selector(showInPDF), #selector(chooseEngine), #selector(chooseTrigger),
+             #selector(chooseMainFile), #selector(chooseTeXOpensIn), #selector(exportPDF),
+             #selector(toggleTectonicDownloads):
+            return validateTeX(item, for: file)
         case #selector(findText), #selector(findNextMatch), #selector(findPreviousMatch), #selector(findSelection):
             return fileInPage != nil
         case #selector(toggleReadOnly):
@@ -634,6 +781,8 @@ extension WindowController: NSMenuItemValidation {
             let isLocked = app.documents.readOnlyReason(file) != nil
             check(isLocked || view(of: file).readOnly)
             return !isLocked && fileInPage == file
+        case #selector(saveFolder):
+            item.title = app.session.favorites.contains(state.current) ? "Remove from Saved Folders" : "Save Folder"
         case #selector(toggleSidebar): item.title = host.container.mode.sidebar == .hidden ? "Show Sidebar" : "Hide Sidebar"
         case #selector(splitWindow):
             check(item.tag == panes.panes.count)

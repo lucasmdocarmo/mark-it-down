@@ -54,6 +54,11 @@ final class EditorWebView: WKWebView {
 
     /// Files dropped here are the window's to open. The page gets everything else.
     var onFiles: (([URL]) -> Void)?
+    /// Who shows the place in the PDF, when the text has one: the window of a TeX file.
+    var pdfTarget: () -> AnyObject? = { nil }
+    /// The formula under the pointer, which the page says just before its menu opens. Used once.
+    var formula: String?
+    var onCopy: (String) -> Void = { _ in }
 
     private func files(_ drag: any NSDraggingInfo) -> [URL] {
         onFiles == nil ? [] : SidebarView.files(on: drag.draggingPasteboard)
@@ -79,7 +84,8 @@ final class EditorWebView: WKWebView {
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        mayDo(item.action) ?? super.validateUserInterfaceItem(item)
+        if item.action == #selector(copyFormula) { return true }
+        return mayDo(item.action) ?? super.validateUserInterfaceItem(item)
     }
 
     // MARK: - Menu
@@ -87,6 +93,26 @@ final class EditorWebView: WKWebView {
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
         Self.removeWaysOut(of: menu)
+        addOwnItems(to: menu)
+    }
+
+    func addOwnItems(to menu: NSMenu) {
+        if let latex = formula {
+            formula = nil
+            let item = NSMenuItem(title: "Copy as LaTeX", action: #selector(copyFormula), keyEquivalent: "")
+            (item.target, item.representedObject) = (self, latex)
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            menu.addItem(item)
+        }
+        guard let target = pdfTarget() else { return }
+        let item = NSMenuItem(title: "Show in PDF", action: #selector(WindowController.showInPDF), keyEquivalent: "")
+        item.target = target
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(item)
+    }
+
+    @objc private func copyFormula(_ sender: NSMenuItem) {
+        if let latex = sender.representedObject as? String { onCopy(latex) }
     }
 
     /// WebKit names the items it can. Of those only what stays in the page is left, so that one it adds later is not.

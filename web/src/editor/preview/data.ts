@@ -99,5 +99,8 @@ function scalar(written: string): string | null {
       return null;
     }
   }
-  return /^[|>{[&*!"'%@`]/.test(text) ? null : text.replace(/\s+#.*$/, "");
+  if (/^[|>{[&*!"'%@`]/.test(text)) return null;
+  // Found by the one sign before the `#`: `\s+#` tries each place in a long run of spaces again.
+  const comment = text.search(/\s#/);
+  return comment < 0 ? text : text.slice(0, comment).trimEnd();
 }

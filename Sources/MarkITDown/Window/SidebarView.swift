@@ -9,8 +9,12 @@ import MarkITDownCore
     func sidebar(_ sidebar: SidebarView, didSetExpanded folder: FileID, _ isExpanded: Bool)
     func sidebar(_ sidebar: SidebarView, choose folder: FileID, inNewWindow: Bool)
     func sidebar(_ sidebar: SidebarView, setFavorite folder: FileID, _ isFavorite: Bool)
-    /// Of a folder that no longer exists: from the favorites and the recent ones.
+    /// Of a folder that no longer exists: from the saved folders and the recent ones.
     func sidebar(_ sidebar: SidebarView, forget folder: FileID)
+    /// Of a saved folder: the owner gives it a name.
+    func sidebar(_ sidebar: SidebarView, rename folder: FileID)
+    /// A saved folder that is gone: the owner shows where it is now.
+    func sidebar(_ sidebar: SidebarView, locate folder: FileID)
     /// Nil is the shown folder itself.
     func sidebar(_ sidebar: SidebarView, newFileIn folder: FileID?)
     func sidebarOpenFolder(_ sidebar: SidebarView, inNewWindow: Bool)
@@ -21,11 +25,16 @@ import MarkITDownCore
     weak var delegate: SidebarDelegate?
     let folderButton = NSButton()
     private let chevron = NSImageView()
-    let tree: FolderTreeView
+    /// That of the pane in use.
+    private(set) var tree: FolderTreeView
     let outline = OutlineView()
     /// Hides the files to give the outline their room. Only there with an outline.
     let filesButton = NSButton()
     let newFileButton = NSButton()
+    /// The star for the shown folder.
+    let saveButton = NSButton()
+    /// What the star shows. Nil before it was first made.
+    private var isStarred: Bool?
     private var hidesFiles = false
     /// Shown by the container, as it is wider than the sidebar can be.
     let folderMenu: FolderMenu
@@ -75,8 +84,11 @@ import MarkITDownCore
         newFileButton.setAccessibilityLabel("New File")
         newFileButton.target = self
         newFileButton.action = #selector(makeFile)
+        saveButton.isBordered = false
+        saveButton.target = self
+        saveButton.action = #selector(toggleSaved)
         outline.onResize = { [unowned self] in placeLists() }
-        [folderButton, chevron, filesButton, newFileButton, tree, outline].forEach(addSubview)
+        [folderButton, chevron, saveButton, filesButton, newFileButton, tree, outline].forEach(addSubview)
         registerForDraggedTypes([.fileURL])
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -89,11 +101,23 @@ import MarkITDownCore
     override var isFlipped: Bool { true }
 
     private func showName() {
-        let url = folders.current.url
-        folderButton.title = url.lastPathComponent
+        let url = folders.current.url, name = folders.names[folders.current] ?? url.lastPathComponent
+        folderButton.title = name
         folderButton.toolTip = url.path
-        folderButton.setAccessibilityLabel("Folder \(url.lastPathComponent), switch folder")
+        folderButton.setAccessibilityLabel("Folder \(name), switch folder")
+        showStar(folders.favorites.contains(folders.current))
         placeHeader()
+    }
+
+    /// Only when it changes, as the folders are set again at each change of the session.
+    private func showStar(_ isSaved: Bool) {
+        guard isSaved != isStarred else { return }
+        isStarred = isSaved
+        let label = isSaved ? "Remove from Saved Folders" : "Save Folder"
+        saveButton.image = NSImage(systemSymbolName: isSaved ? "star.fill" : "star", accessibilityDescription: nil)
+        saveButton.contentTintColor = isSaved ? .controlAccentColor : .secondaryLabelColor
+        saveButton.toolTip = label
+        saveButton.setAccessibilityLabel(label)
     }
 
     override func setFrameSize(_ size: NSSize) {
@@ -105,11 +129,13 @@ import MarkITDownCore
         let top: CGFloat = 44, width = max(bounds.width - hairline, 0), room = max(bounds.height - top, 0)
         let hasOutline = outline.fittingHeight > 0
         filesButton.isHidden = !hasOutline
-        tree.isHidden = hasOutline && hidesFiles
+        let isTreeHidden = hasOutline && hidesFiles
+        if tree.superview === self { tree.isHidden = isTreeHidden }
         // Beside files it gets less than half.
-        let height = min(outline.fittingHeight, tree.isHidden ? room : (room * 0.45).rounded())
-        tree.frame = NSRect(x: 0, y: top, width: width, height: room - height)
-        outline.frame = NSRect(x: 0, y: tree.isHidden ? top : top + room - height, width: width, height: height)
+        let height = min(outline.fittingHeight, isTreeHidden ? room : (room * 0.45).rounded())
+        // A pane beside the first has given its tree to the first one's sidebar, which places it.
+        if tree.superview === self { tree.frame = NSRect(x: 0, y: top, width: width, height: room - height) }
+        outline.frame = NSRect(x: 0, y: isTreeHidden ? top : top + room - height, width: width, height: height)
         let label = hidesFiles ? "Show Files" : "Hide Files"
         filesButton.image = NSImage(systemSymbolName: hidesFiles ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
                                     accessibilityDescription: nil)
@@ -118,7 +144,25 @@ import MarkITDownCore
         placeHeader()
     }
 
+    /// Puts the tree of another pane where the one shown is.
+    func use(_ tree: FolderTreeView) {
+        guard tree !== self.tree else { return }
+        let hadKeyboard = (window?.firstResponder as? NSView)?.isDescendant(of: self.tree) == true
+        self.tree.delegate = nil
+        replaceSubview(self.tree, with: tree)
+        self.tree = tree
+        tree.delegate = self
+        placeLists()
+        if hadKeyboard { window?.makeFirstResponder(tree.outline) }
+        // The disk may have changed while it was not shown.
+        tree.refresh()
+    }
+
     @objc private func makeFile() { delegate?.sidebar(self, newFileIn: nil) }
+
+    @objc private func toggleSaved() {
+        delegate?.sidebar(self, setFavorite: folders.current, !folders.favorites.contains(folders.current))
+    }
 
     @objc private func toggleFiles() {
         hidesFiles.toggle()
@@ -129,11 +173,13 @@ import MarkITDownCore
     }
 
     private func placeHeader() {
-        let width = min(ceil(folderButton.intrinsicContentSize.width) + 2, max(bounds.width - 12 - 24 - (filesButton.isHidden ? 28 : 56), 0))
+        let width = min(ceil(folderButton.intrinsicContentSize.width) + 2, max(bounds.width - 12 - 24 - (filesButton.isHidden ? 56 : 84), 0))
         folderButton.frame = NSRect(x: 12, y: 8, width: width, height: 28)
         chevron.frame = NSRect(x: 12 + width, y: 16, width: 12, height: 12)
         newFileButton.frame = NSRect(x: bounds.width - 34, y: 9, width: 26, height: 26)
         filesButton.frame = NSRect(x: bounds.width - 62, y: 9, width: 26, height: 26)
+        // Takes the place of that one while it is not there.
+        saveButton.frame = NSRect(x: bounds.width - (filesButton.isHidden ? 62 : 90), y: 9, width: 26, height: 26)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -203,6 +249,10 @@ extension SidebarView: FolderTreeDelegate, FolderMenuDelegate {
     }
 
     func folderMenu(_ menu: FolderMenu, forget folder: FileID) { delegate?.sidebar(self, forget: folder) }
+
+    func folderMenu(_ menu: FolderMenu, rename folder: FileID) { delegate?.sidebar(self, rename: folder) }
+
+    func folderMenu(_ menu: FolderMenu, locate folder: FileID) { delegate?.sidebar(self, locate: folder) }
 
     func folderMenuOpenFolder(_ menu: FolderMenu, inNewWindow: Bool) {
         delegate?.sidebarOpenFolder(self, inNewWindow: inNewWindow)

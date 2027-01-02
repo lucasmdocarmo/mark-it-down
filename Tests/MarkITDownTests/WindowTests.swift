@@ -29,7 +29,7 @@ func whatCouldRunSomethingIsOnlyShownInTheFinder(name: String) {
 
 /// Real aliases, as the Finder makes them. Only the decision is looked at; nothing is opened.
 @Test func anAliasIsOnlyShownInTheFinder() throws {
-    let folder = URL.temporaryDirectory.appending(path: "mid-window-alias-\(UUID().uuidString)", directoryHint: .isDirectory)
+    let folder = URL.testPlace.appending(path: "mid-window-alias-\(UUID().uuidString)", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: folder.appending(path: "Tool.app/Contents"), withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     try Data("%PDF-1.4".utf8).write(to: folder.appending(path: "paper.pdf"))

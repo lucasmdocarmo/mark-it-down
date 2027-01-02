@@ -19,10 +19,12 @@ import MarkITDownCore
     /// What went out, such as "finder tool.dmg".
     private(set) var sent: [String] = []
     private(set) var front: NSWindow?
-    /// Typed one by one when a new file needs a name. Without one it is Cancel.
+    /// Typed one by one when a new file or a saved folder needs a name. Without one it is Cancel.
     var names: [String] = []
     /// The answer to a document that wants something from outside its folder.
     var allows = false
+    /// Where the save panel of an export is answered with. Nil closes it.
+    var place: URL?
     /// The folder picked in the dialog. Nil closes it.
     var picked: URL?
 
@@ -70,11 +72,24 @@ import MarkITDownCore
                 sent.append("name in \(folder.lastPathComponent): \(name)" + (problem.map { " | \($0)" } ?? ""))
                 return names.isEmpty ? nil : names.removeFirst()
             },
-            tell: { [unowned self] message, _ in sent.append("tell \(message)") }), pageTimeout: pageTimeout)
+            tell: { [unowned self] message, _ in sent.append("tell \(message)") },
+            nameFolder: { [unowned self] now, _ in
+                sent.append("name folder \(now)")
+                return names.isEmpty ? nil : names.removeFirst()
+            },
+            savePDF: { [unowned self] name, note, _ in
+                sent.append("save \(name)" + (note.map { ": \($0)" } ?? ""))
+                return place
+            },
+            chooseMain: { [unowned self] _, _ in picked },
+            nameProject: { [unowned self] _, _, _, _, _ in names.isEmpty ? nil : names.removeFirst() },
+            chooseProject: { _, _ in nil }), pageTimeout: pageTimeout)
+        app.texPlace = (base.appending(path: "support", directoryHint: .isDirectory), nil)
     }
 
     /// Closes what is left without a question and removes what `init` made.
     func close() async {
+        app.tex?.stopAll()
         for file in documents.unsaved() { _ = try? await documents.close(file, unsaved: .discard) }
         for id in Array(app.windows.keys) { await app.closeWindow(id) }
         app.closeStart()

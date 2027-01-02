@@ -1,6 +1,7 @@
 import type { Token } from "markdown-it";
 import emoji from "markdown-it-emoji/lib/data/full.mjs";
 import { md, noteOf, type Env } from "./markdown.ts";
+import { formulaMacros, frontMatterMacros } from "./macros.ts";
 import { isTag, tagsOf } from "./tags.ts";
 
 /** What a block needs to know about the rest of its document. */
@@ -16,6 +17,8 @@ export interface RenderContext {
   headings: Heading[];
   /** The lines of each `[TOC]`. */
   contents: number[];
+  /** From the front matter, and from `\newcommand` in any formula. By name with the `\`. */
+  macros: Record<string, string>;
 }
 
 export interface Heading {
@@ -40,6 +43,7 @@ export function readDocument(text: string): { tokens: Token[]; context: RenderCo
 
   const headings: Heading[] = [];
   const contents: number[] = [];
+  const macros: Record<string, string> = Object.create(null);
   const slugFor = slugger();
   const bodies = new Map<string, string>();
   let lines: string[] | undefined;
@@ -50,11 +54,15 @@ export function readDocument(text: string): { tokens: Token[]; context: RenderCo
       bodies.set(noteOf(token).label, noteSource(tokens, i, lines));
     }
     if (token.type === "toc") contents.push(token.map![0]);
+    if (token.type === "front_matter" && token.info === "yaml") frontMatterMacros(token.content, macros);
+    if (token.type === "math_block" || (token.type === "fence" && token.info.trim() === "math")) formulaMacros(token.content, macros);
     if (token.type !== "inline") continue;
     const isHeading = tokens[i - 1].type === "heading_open";
     const plain = isHeading && !/[\\`*_~^=+:[<&!$\n]/.test(token.content);
-    if (!plain && (isHeading || /\[\^|\^\[/.test(token.content))) {
+    const defines = token.content.includes("command{") || token.content.includes("command\\");
+    if (!plain && (isHeading || defines || /\[\^|\^\[/.test(token.content))) {
       md.inline.parse(token.content, md, env, token.children!);
+      if (defines) for (const child of token.children!) if (child.type === "math_inline") formulaMacros(child.content, macros);
     }
     if (isHeading) {
       const { shown, named } = plain ? { shown: token.content, named: token.content } : headingText(token.children!);
@@ -70,7 +78,7 @@ export function readDocument(text: string): { tokens: Token[]; context: RenderCo
     if (!footnotes.has(key)) footnotes.set(key, bodies.get(key) ?? note.content ?? "");
   }
   const abbreviations = new Map(Object.entries(env.abbreviations).map(([key, title]) => [key.slice(1), title]));
-  return { tokens, context: { refs: env.references, footnotes, abbreviations, headings, contents } };
+  return { tokens, context: { refs: env.references, footnotes, abbreviations, headings, contents, macros } };
 }
 
 export function noteKey(note: { label?: string; content?: string }): string {

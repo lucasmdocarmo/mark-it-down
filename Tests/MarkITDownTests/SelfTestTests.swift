@@ -3,11 +3,11 @@ import Testing
 @testable import MarkITDown
 
 @MainActor @Test func aRunWithoutChecksFails() {
-    #expect(!SelfTestContext(suite: "x", supportDirectory: URL.temporaryDirectory).passed)
+    #expect(!SelfTestContext(suite: "x", supportDirectory: URL.testPlace).passed)
 }
 
 @MainActor @Test func oneFailedCheckFailsTheRun() {
-    let context = SelfTestContext(suite: "x", supportDirectory: URL.temporaryDirectory)
+    let context = SelfTestContext(suite: "x", supportDirectory: URL.testPlace)
     context.check("a", true)
     #expect(context.passed)
     context.check("b", false)

@@ -2,7 +2,8 @@ import CoreGraphics
 import Foundation
 
 public enum ViewMode: String, Codable, Sendable {
-    case contents, preview
+    /// `side` is the contents beside what they become. The editor's page is not told of it.
+    case contents, preview, side
 }
 
 /// How one file was last looked at. The editor reads and writes it under these names.
@@ -247,6 +248,9 @@ public struct Preferences: Codable, Equatable, Sendable {
     public var autosave = false
     public var webMedia = true
     public var listing = ListingOptions()
+    public var texOpensIn = ViewMode.side
+    /// Whether Tectonic may download packages. Nil: not asked yet.
+    public var tectonicMayDownload: Bool?
 
     public init() {}
 
@@ -257,20 +261,33 @@ public struct Preferences: Codable, Equatable, Sendable {
         autosave = saved.value(.autosave, or: autosave)
         webMedia = saved.value(.webMedia, or: webMedia)
         listing = saved.value(.listing, or: listing)
+        texOpensIn = saved.value(.texOpensIn, or: texOpensIn)
+        tectonicMayDownload = saved.value(.tectonicMayDownload, or: tectonicMayDownload)
     }
 }
 
 /// Everything restored at launch. A file is open in one window at most, though in several of its folders.
 public struct AppSession: Codable, Equatable, Sendable {
     /// Most recently used first.
-    public private(set) var windows: [WindowState] = []
+    public internal(set) var windows: [WindowState] = []
     public private(set) var favorites: [FileID] = []
+    /// What the owner called some of `favorites`.
+    public private(set) var folderNames: [FileID: String] = [:]
     /// Folders, newest first.
     public private(set) var recents: [FileID] = []
     /// The tabs of folders whose windows were closed, newest first, one per folder.
     public private(set) var closed: [Workspace] = []
     public var preferences = Preferences()
+    /// What the owner chose for a TeX project, by its main file.
+    public var texProjects: [FileID: TeXSettings] = [:]
+    /// The main file the owner chose, by the file it was asked for.
+    public var texMains: [FileID: FileID] = [:]
+    /// The share of the width that the text has beside the PDF, in every window.
+    public var texDivider = AppSession.middle {
+        didSet { texDivider = texDivider.clamped(to: 0.1...0.9) }
+    }
 
+    private static let middle = 0.5
     private static let recentLimit = 20, closedLimit = 100
 
     public init() {}
@@ -442,13 +459,33 @@ public struct AppSession: Codable, Equatable, Sendable {
 
     public mutating func setFavorite(_ folder: URL, _ isFavorite: Bool) {
         let folder = FileID(folder)
-        if !isFavorite { favorites.removeAll { $0 == folder } }
-        else if !favorites.contains(folder) { favorites.append(folder) }
+        if !isFavorite {
+            favorites.removeAll { $0 == folder }
+            folderNames[folder] = nil
+        } else if !favorites.contains(folder) {
+            favorites.append(folder)
+        }
+    }
+
+    /// Of saved folders only. Spaces around it don't count; nil or nothing takes the name away.
+    public mutating func setFolderName(_ folder: FileID, _ name: String?) {
+        guard favorites.contains(folder) else { return }
+        let name = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        folderNames[folder] = name.isEmpty ? nil : name
+    }
+
+    /// The same place in the list and the same name, for a folder that was found somewhere else.
+    public mutating func replaceFavorite(_ old: FileID, with new: FileID) {
+        guard old != new, let i = favorites.firstIndex(of: old) else { return }
+        favorites[i] = new
+        favorites = favorites.enumerated().filter { $0.offset == i || $0.element != new }.map(\.element)
+        if let name = folderNames.removeValue(forKey: old) { folderNames[new] = name }
     }
 
     /// Takes a folder out of both lists, say because it is gone from the disk. Its tabs are not touched.
     public mutating func forget(_ folder: FileID) {
         favorites.removeAll { $0 == folder }
+        folderNames[folder] = nil
         recents.removeAll { $0 == folder }
     }
 
@@ -503,8 +540,15 @@ public struct AppSession: Codable, Equatable, Sendable {
         }
 
         renameClosed(old, to: new)
+        // Where two saved folders become one, the name of the first in the list wins.
+        var names: [FileID: String] = [:]
+        for folder in favorites where names[moved(folder)] == nil { names[moved(folder)] = folderNames[folder] }
+        folderNames = names
         favorites = unique(favorites.map(moved))
         recents = unique(recents.map(moved))
+        let byPath = { (a: FileID, b: FileID) in a.path < b.path }
+        texProjects = Dictionary(texProjects.keys.sorted(by: byPath).map { (moved($0), texProjects[$0]!) }) { first, _ in first }
+        texMains = Dictionary(texMains.keys.sorted(by: byPath).map { (moved($0), moved(texMains[$0]!)) }) { first, _ in first }
         let after = openFiles
         return before.filter { !isSource($0) && (taken.contains($0) || !after.contains($0)) }
     }
@@ -532,7 +576,46 @@ public struct AppSession: Codable, Equatable, Sendable {
 
     // MARK: Saving
 
-    private enum CodingKeys: String, CodingKey { case windows, favorites, recents, closed, preferences }
+    private enum CodingKeys: String, CodingKey {
+        case windows, favorites, folderNames, recents, closed, preferences, texProjects, texMains, texDivider
+    }
+
+    /// The folder as plain text.
+    private struct FolderName: Codable {
+        let folder: FileID
+        let name: String
+
+        private enum CodingKeys: String, CodingKey { case folder, name }
+
+        init(folder: FileID, name: String) {
+            self.folder = folder
+            self.name = name
+        }
+
+        init(from decoder: Decoder) throws {
+            let saved = try decoder.container(keyedBy: CodingKeys.self)
+            guard let folder = FileID(saved: try saved.decode(String.self, forKey: .folder)) else {
+                throw DecodingError.dataCorruptedError(forKey: .folder, in: saved, debugDescription: "Not a full path")
+            }
+            self.init(folder: folder, name: try saved.decode(String.self, forKey: .name))
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var saved = encoder.container(keyedBy: CodingKeys.self)
+            try saved.encode(folder.path, forKey: .folder)
+            try saved.encode(name, forKey: .name)
+        }
+    }
+
+    /// Both files as plain text.
+    private struct TeXProjectEntry: Codable {
+        let main: String
+        let settings: TeXSettings
+    }
+
+    private struct TeXMainEntry: Codable {
+        let file, main: String
+    }
 
     /// Takes what it can from a saved session and repairs what breaks the rules above.
     public init(from decoder: Decoder) throws {
@@ -546,11 +629,41 @@ public struct AppSession: Codable, Equatable, Sendable {
         }
         tidyPanes()
         favorites = unique(saved.list(.favorites))
+        for entry in saved.list(.folderNames) as [FolderName] where folderNames[entry.folder] == nil {
+            setFolderName(entry.folder, entry.name)
+        }
         recents = Array(unique(saved.list(.recents)).prefix(Self.recentLimit))
         var folders: Set<FileID> = []
         closed = Array((saved.list(.closed) as [Workspace])
             .filter { !$0.files.isEmpty && folders.insert($0.folder).inserted }.prefix(Self.closedLimit))
         preferences = saved.value(.preferences, or: preferences)
+        texDivider = saved.value(.texDivider, or: texDivider).clamped(to: 0.1...0.9)
+        // A path that `FileID` could not have made is as lost as an entry that cannot be read.
+        for entry in saved.list(.texProjects) as [TeXProjectEntry] {
+            if let main = FileID(saved: entry.main) { texProjects[main] = entry.settings }
+        }
+        for entry in saved.list(.texMains) as [TeXMainEntry] {
+            if let file = FileID(saved: entry.file), let main = FileID(saved: entry.main) { texMains[file] = main }
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var saved = encoder.container(keyedBy: CodingKeys.self)
+        try saved.encode(windows, forKey: .windows)
+        try saved.encode(favorites, forKey: .favorites)
+        // Sorted, so that the same session is always saved as the same bytes.
+        let names = folderNames.sorted { $0.key.path < $1.key.path }.map { FolderName(folder: $0.key, name: $0.value) }
+        if !names.isEmpty { try saved.encode(names, forKey: .folderNames) }
+        try saved.encode(recents, forKey: .recents)
+        try saved.encode(closed, forKey: .closed)
+        try saved.encode(preferences, forKey: .preferences)
+        let projects = texProjects.sorted { $0.key.path < $1.key.path }
+            .map { TeXProjectEntry(main: $0.key.path, settings: $0.value) }
+        if !projects.isEmpty { try saved.encode(projects, forKey: .texProjects) }
+        let mains = texMains.sorted { $0.key.path < $1.key.path }
+            .map { TeXMainEntry(file: $0.key.path, main: $0.value.path) }
+        if !mains.isEmpty { try saved.encode(mains, forKey: .texMains) }
+        if texDivider != Self.middle { try saved.encode(texDivider, forKey: .texDivider) }
     }
 
     private func unique(_ folders: [FileID]) -> [FileID] {

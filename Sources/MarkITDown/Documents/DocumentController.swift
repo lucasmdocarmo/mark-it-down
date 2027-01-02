@@ -16,6 +16,10 @@ import MarkITDownCore
     var onChange: (FileID) -> Void = { _ in }
     /// Something went wrong that nobody waits for: saving by itself, or a copy for recovery.
     var onError: (FileID, DocumentFailure) -> Void = { _, _ in }
+    /// A file's text is another one now, or what was typed in it was given up.
+    var onEdit: (FileID) -> Void = { _ in }
+    /// A file was written.
+    var onSave: (FileID) -> Void = { _ in }
     var savesAutomatically = false {
         didSet { documents.values.forEach(saveLater) }
     }
@@ -103,8 +107,9 @@ import MarkITDownCore
     }
 
     private func finish(_ document: LiveDocument) async {
-        let file = document.file
+        let file = document.file, isLost = document.isUnsaved
         remove(document)
+        if isLost { onEdit(file) }
         // Before the wait: a copy made after it could be that of the same file opened again.
         forgetCopy(of: document)
         leaving[file] = document
@@ -181,6 +186,25 @@ import MarkITDownCore
     }
 
     /// Why the owner can't type in this file, for a short note above it. Nil if they can, or chose Read Only.
+    /// The text of an open file as it is now. Nil if it isn't open.
+    func buffer(of file: FileID) -> TextBuffer? {
+        documents[file].flatMap { $0.hasContents ? $0.mirror.buffer : nil }
+    }
+
+    /// What is typed and not saved below `root`, as the disk would get it. Taken now; encoded off the main thread.
+    func unsavedTexts(below root: URL) async -> [FileID: Data] {
+        let root = FileID(root)
+        let buffers = documents.values.filter { $0.hasContents && $0.isUnsaved && $0.file.isBelow(root) }
+            .map { ($0.file, $0.mirror.buffer) }
+        guard !buffers.isEmpty else { return [:] }
+        // A text its encoding can't hold is left out, and the file on the disk is compiled.
+        return (try? await offMain {
+            Dictionary(uniqueKeysWithValues: buffers.compactMap { file, buffer in
+                (try? buffer.encoded()).map { (file, $0) }
+            })
+        }) ?? [:]
+    }
+
     func readOnlyReason(_ file: FileID) -> String? { documents[file]?.lockReason }
 
     /// The owner's choice, View > Read Only. Throws if the file has to stay read-only.
@@ -214,6 +238,7 @@ import MarkITDownCore
 
     func pageChanged(_ file: FileID) {
         guard let document = documents[file] else { return }
+        onEdit(file)
         refresh(document)
         guard document.isUnsaved else { return document.firstUnsaved = nil }
         copyLater(document)
@@ -337,6 +362,7 @@ import MarkITDownCore
             document.attempt = nil
             document.isAdrift = false
             document.isWritable = true
+            onSave(file)
             return true
         } catch {
             // This says nothing about the new place.
@@ -524,13 +550,18 @@ import MarkITDownCore
     /// owner has typed since `version`.
     private func replaceText(of document: LiveDocument, with buffer: TextBuffer, ifStill version: Int) async throws -> Bool {
         if document.isInPage, let page = document.page {
-            do { return try await page.reload(document.file, with: buffer, ifStill: version) } catch {
+            do {
+                let isDone = try await page.reload(document.file, with: buffer, ifStill: version)
+                if isDone { onEdit(document.file) }
+                return isDone
+            } catch {
                 guard hasEnded(error, document) else { throw DocumentFailure.page }
                 document.isInPage = false
             }
         }
         guard document.mirror.version == version else { return false }
         document.mirror.replace(with: buffer, version: version)
+        onEdit(document.file)
         return true
     }
 

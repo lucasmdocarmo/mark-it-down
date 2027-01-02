@@ -165,6 +165,8 @@ private final class KeylessWindow: NSWindow {
         sidebar.folders.recents.removeAll { $0 == folder }
     }
 
+    func sidebar(_ sidebar: SidebarView, rename folder: FileID) { events.append("rename \(short(folder))") }
+    func sidebar(_ sidebar: SidebarView, locate folder: FileID) { events.append("locate \(short(folder))") }
     func sidebar(_ sidebar: SidebarView, newFileIn folder: FileID?) {}
     func sidebarOpenFolder(_ sidebar: SidebarView, inNewWindow: Bool) {
         events.append("open folder\(inNewWindow ? " new window" : "")")
@@ -512,7 +514,7 @@ private final class KeylessWindow: NSWindow {
     context.check("the folder's name opens the menu", test.container.showsFolderMenu)
     context.check("the button shows the name", test.sidebar.folderButton.title == "docs")
     context.check("typing goes to the filter", (test.window.firstResponder as? NSTextView)?.delegate === menu.field)
-    context.check("favorites, then recent ones",
+    context.check("saved folders, then recent ones",
                   menu.shownFolders.map(\.path) == ["Work/notes", "docs", "Home/notes", "gone"].map { base.path + "/" + $0 },
                   "\(menu.shownFolders)")
     context.check("the same name shows its parent, and unsaved files a dot",
@@ -559,7 +561,7 @@ private final class KeylessWindow: NSWindow {
 
     try await open()
     test.click(cell(test.place.home)!.button)
-    context.check("the star adds a favorite", test.takeEvents() == ["star Home/notes"] && test.container.showsFolderMenu
+    context.check("the star saves a folder", test.takeEvents() == ["star Home/notes"] && test.container.showsFolderMenu
                   && menu.shownFolders.prefix(2) == [FileID(test.place.work), FileID(test.place.home)], "\(menu.shownFolders)")
     test.click(cell(test.place.home)!.button)
     context.check("and removes it", test.takeEvents() == ["unstar Home/notes"]

@@ -18,6 +18,17 @@ import UniformTypeIdentifiers
     /// The name for a new file in this folder, or nil. Starts with the given name, and says what was wrong with it.
     var nameFile: @MainActor (URL, String, String?, NSWindow?) async -> String?
     var tell: (String, NSWindow?) -> Void
+    /// What to call a saved folder, starting with what it is called now. Empty for its own name, nil to leave it.
+    var nameFolder: @MainActor (String, NSWindow?) async -> String?
+    /// Where to save a copy of a PDF, starting with this name, or nil. The panel says what is wrong with the PDF, if
+    /// anything is, and asks before it replaces a file.
+    var savePDF: @MainActor (String, String?, NSWindow?) async -> URL?
+    /// The main file of a TeX project, picked from this folder, or nil.
+    var chooseMain: @MainActor (URL, NSWindow?) async -> URL?
+    /// The name for a new project of this kind in this folder, or nil. Like `nameFile`, it says what was wrong.
+    var nameProject: @MainActor (URL, String, String, String?, NSWindow?) async -> String?
+    /// Where to make a new project, when no folder is open. Starts with this name; nil to give up.
+    var chooseProject: @MainActor (String, NSWindow?) async -> URL?
 
     static let mac = Outside(
         openInDefaultApp: { NSWorkspace.shared.open($0) },
@@ -72,6 +83,61 @@ import UniformTypeIdentifiers
             let alert = NSAlert()
             alert.messageText = message
             if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+        },
+        nameFolder: { now, window in
+            let alert = NSAlert(), field = NSTextField(string: now)
+            alert.messageText = "Rename “\(now.onOneLine)”"
+            alert.informativeText = "Only MarkITDown calls it so; the folder keeps its name. Leave it empty to show that one."
+            alert.addButton(withTitle: "Rename")
+            alert.addButton(withTitle: "Cancel")
+            field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+            field.setAccessibilityLabel("Folder name")
+            alert.accessoryView = field
+            alert.layout()
+            alert.window.initialFirstResponder = field
+            let answer = if let window { await alert.beginSheetModal(for: window) } else { alert.runModal() }
+            return answer == .alertFirstButtonReturn ? field.stringValue : nil
+        },
+        savePDF: { name, note, window in
+            let panel = NSSavePanel()
+            panel.message = note ?? ""
+            panel.allowedContentTypes = [.pdf]
+            panel.nameFieldStringValue = name
+            panel.canCreateDirectories = true
+            let answer = if let window { await panel.beginSheetModal(for: window) } else { panel.runModal() }
+            return answer == .OK ? panel.url : nil
+        },
+        chooseMain: { folder, window in
+            let panel = NSOpenPanel()
+            panel.directoryURL = folder
+            panel.allowedContentTypes = ["tex", "ltx"].compactMap { UTType(filenameExtension: $0) }
+            panel.message = "Choose the main file of this project, the one TeX is to start with."
+            panel.prompt = "Choose"
+            let answer = if let window { await panel.beginSheetModal(for: window) } else { panel.runModal() }
+            return answer == .OK ? panel.url : nil
+        },
+        nameProject: { folder, kind, name, problem, window in
+            let alert = NSAlert(), field = NSTextField(string: name)
+            alert.messageText = "New \(kind.lowercased()) in “\(folder.lastPathComponent.onOneLine)”"
+            alert.informativeText = problem ?? "Type a name for the folder that is made for it."
+            alert.addButton(withTitle: "Create")
+            alert.addButton(withTitle: "Cancel")
+            field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+            field.setAccessibilityLabel("Folder name")
+            alert.accessoryView = field
+            alert.layout()
+            alert.window.initialFirstResponder = field
+            let answer = if let window { await alert.beginSheetModal(for: window) } else { alert.runModal() }
+            return answer == .alertFirstButtonReturn ? field.stringValue : nil
+        },
+        chooseProject: { name, window in
+            let panel = NSSavePanel()
+            panel.message = "Choose a place for the new folder. Nothing that is there is replaced."
+            panel.prompt = "Create"
+            panel.nameFieldStringValue = name
+            panel.canCreateDirectories = true
+            let answer = if let window { await panel.beginSheetModal(for: window) } else { panel.runModal() }
+            return answer == .OK ? panel.url : nil
         })
 }
 

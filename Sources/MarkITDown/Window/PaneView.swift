@@ -54,6 +54,8 @@ import MarkITDownCore
             }
         }
         panes.forEach { $0.container.isSplit = panes.count > 1 }
+        // The folder's name comes and goes with the split, also in panes that nothing else changes.
+        panes.forEach { $0.showHeader() }
         spread(sidebar)
         showFocus()
     }
@@ -81,12 +83,12 @@ import MarkITDownCore
         // Commands of the menu bar come to the window's delegate.
         window?.delegate = pane
         window?.nextResponder = pane
-        panes[0].container.keyboardTarget = pane.web
+        panes[0].container.keyboardTarget = pane.keyboardView
         pane.app.use(pane.id)
         // Or typing would still go to the other pane.
         if let view = window?.firstResponder as? NSView,
            panes.contains(where: { $0 !== pane && view.isDescendant(of: $0.content.pageArea) }) {
-            window?.makeFirstResponder(pane.fileInPage == nil ? nil : pane.web)
+            window?.makeFirstResponder(pane.fileInPage == nil ? nil : pane.keyboardView)
         }
         showFocus()
         pane.show()
@@ -157,27 +159,42 @@ extension WindowController {
         add("New File…", #selector(newFile))
         add("Open Folder…", #selector(openFolder))
         let others = NSMenuItem(title: "Open in New Window", action: nil, keyEquivalent: "")
-        others.submenu = folderMenu()
+        others.submenu = folderMenu(inNewWindow: true)
         items.append(others)
         return items
     }
 
     static let splits = [(2, "Split in Two"), (3, "Split in Three"), (1, "No Split")]
 
-    /// Favorites, then the folders used last.
-    private func folderMenu() -> NSMenu {
+    /// What a folder is called in the header of a pane and in the menus of folders.
+    func name(of folder: FileID) -> String { app.session.folderNames[folder] ?? folder.url.lastPathComponent }
+
+    /// For the button in the header: this pane becomes the one in use, and the choice opens in it.
+    func offerFolders() {
+        panes.focus(self)
+        page.header.popUp(folderMenu(inNewWindow: false), page.header.folder)
+    }
+
+    /// Saved folders, then the folders used last.
+    private func folderMenu(inNewWindow: Bool) -> NSMenu {
         let menu = NSMenu(), session = app.session
-        func add(_ folder: FileID) {
-            let item = menu.addItem(withTitle: folder.url.lastPathComponent, action: #selector(openInNewWindow), keyEquivalent: "")
+        func add(_ entry: FolderList.Entry) {
+            let item = menu.addItem(withTitle: entry.title, action: #selector(openListed), keyEquivalent: "")
             item.target = self
-            item.representedObject = folder
-            item.toolTip = folder.path
+            item.tag = inNewWindow ? 1 : 0
+            item.representedObject = entry.folder
+            item.toolTip = entry.folder.path
         }
-        session.favorites.forEach(add)
+        // Together, so that two of the same name are told apart also across the line between them.
+        let recents = session.recents.filter { !session.favorites.contains($0) }.prefix(10)
+        let entries = FolderList(current: FileID(URL(filePath: "/")), favorites: session.favorites,
+                                 recents: Array(recents), names: session.folderNames).entries
+        entries.filter(\.isFavorite).forEach(add)
         if !session.favorites.isEmpty { menu.addItem(.separator()) }
-        session.recents.filter { !session.favorites.contains($0) }.prefix(10).forEach(add)
+        entries.filter { !$0.isFavorite }.forEach(add)
         if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) }
-        menu.addItem(withTitle: "Choose Folder…", action: #selector(openFolderInNewWindow), keyEquivalent: "").target = self
+        let choose = inNewWindow ? #selector(openFolderInNewWindow) : #selector(openFolder(_:))
+        menu.addItem(withTitle: "Choose Folder…", action: choose, keyEquivalent: "").target = self
         return menu
     }
 
@@ -192,29 +209,8 @@ extension WindowController {
         app.receive(.item(window: id, tab), at: .between(before: nil), in: panes.panes[sender.tag].id)
     }
 
-    @objc private func openInNewWindow(_ sender: NSMenuItem) {
-        if let folder = sender.representedObject as? FileID { app.openFolder(folder.url, in: id, inNewWindow: true) }
-    }
-}
-
-extension AppSession {
-    /// Puts all tabs of a pane behind those of another, in every folder. Nothing changes if that one lacks a folder.
-    mutating func gather(_ pane: UUID, into other: UUID) {
-        guard let from = windows.first(where: { $0.id == pane }), let to = windows.first(where: { $0.id == other }),
-              from.workspaces.keys.allSatisfy({ to.workspaces[$0] != nil }) else { return }
-        // All of them first: a file can have a tab in two folders, and may be open in one window only.
-        for (folder, workspace) in from.workspaces {
-            changeStrip(pane, folder: folder) { strip in workspace.strip.items.flatMap(\.files).forEach { strip.close(file: $0) } }
-        }
-        for (folder, workspace) in from.workspaces {
-            let active = to.workspaces[folder]?.strip.activeFile
-            changeStrip(other, folder: folder) { strip in
-                for item in workspace.strip.items {
-                    strip.place(item.files, front: item.front, name: item.pileName, at: .between(before: nil))
-                }
-                if let active = active ?? workspace.strip.activeFile { strip.select(file: active) }
-            }
-            for (file, view) in workspace.views { setView(view, for: file, in: other, folder: folder) }
-        }
+    /// The tag says whether in a new window.
+    @objc private func openListed(_ sender: NSMenuItem) {
+        if let folder = sender.representedObject as? FileID { app.openFolder(folder.url, in: id, inNewWindow: sender.tag == 1) }
     }
 }

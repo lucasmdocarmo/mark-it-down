@@ -1,0 +1,60 @@
+note: "version 2" Tectonic command-line interface activated
+note: using only cached resource files
+note: Running TeX ...
+error: foot.tex:3: Font TU/lmr/m/n/8=[lmroman8-regular]:mapping=tex-text; at 8.0pt not loadable: Metric (TFM) file or installed font not found
+error: foot.tex:3: Font OT1/cmr/m/n/8=cmr8 at 8.0pt not loadable: Metric (TFM) file or installed font not found
+error: foot.tex:3: Font OT1/cmr/m/n/6=cmr6 at 6.0pt not loadable: Metric (TFM) file or installed font not found
+error: foot.tex:3: Font OML/cmm/m/it/8=cmmi8 at 8.0pt not loadable: Metric (TFM) file or installed font not found
+error: foot.tex:3: Font OML/cmm/m/it/6=cmmi6 at 6.0pt not loadable: Metric (TFM) file or installed font not found
+error: foot.tex:3: Font OMS/cmsy/m/n/8=cmsy8 at 8.0pt not loadable: Metric (TFM) file or installed font not found
+error: foot.tex:3: Font OMS/cmsy/m/n/6=cmsy6 at 6.0pt not loadable: Metric (TFM) file or installed font not found
+error: foot.tex:3: Font TU/lmr/m/n/6=[lmroman6-regular]:mapping=tex-text; at 6.0pt not loadable: Metric (TFM) file or installed font not found
+warning: foot.tex:3: Missing character: There is no 1 ("31) in font nullfont!
+warning: could not represent character "1" (0x31) in font "nullfont"
+warning:   you may need to load the `fontspec` package and use (e.g.) \setmainfont to
+warning:   choose a different font that covers the unrepresentable character(s)
+error: foot.tex:3: Math formula deleted: Insufficient symbol fonts
+warning: foot.tex:3: Missing character: There is no A ("41) in font nullfont!
+warning: could not represent character "A" (0x41) in font "nullfont"
+warning: foot.tex:3: Missing character: There is no n ("6E) in font nullfont!
+warning: could not represent character "n" (0x6e) in font "nullfont"
+warning: foot.tex:3: Missing character: There is no o ("6F) in font nullfont!
+warning: could not represent character "o" (0x6f) in font "nullfont"
+warning: foot.tex:3: Missing character: There is no t ("74) in font nullfont!
+warning: could not represent character "t" (0x74) in font "nullfont"
+warning: foot.tex:3: Missing character: There is no e ("65) in font nullfont!
+warning: could not represent character "e" (0x65) in font "nullfont"
+warning: foot.tex:3: Missing character: There is no . ("2E) in font nullfont!
+warning: could not represent character "." (0x2e) in font "nullfont"
+note: Rerunning TeX because "foot.aux" changed ...
+error: foot.tex:3: Font TU/lmr/m/n/8=[lmroman8-regular]:mapping=tex-text; at 8.0pt not loadable: Metric (TFM) file or installed font not found
+error: foot.tex:3: Font OT1/cmr/m/n/8=cmr8 at 8.0pt not loadable: Metric (TFM) file or installed font not found
+error: foot.tex:3: Font OT1/cmr/m/n/6=cmr6 at 6.0pt not loadable: Metric (TFM) file or installed font not found
+error: foot.tex:3: Font OML/cmm/m/it/8=cmmi8 at 8.0pt not loadable: Metric (TFM) file or installed font not found
+error: foot.tex:3: Font OML/cmm/m/it/6=cmmi6 at 6.0pt not loadable: Metric (TFM) file or installed font not found
+error: foot.tex:3: Font OMS/cmsy/m/n/8=cmsy8 at 8.0pt not loadable: Metric (TFM) file or installed font not found
+error: foot.tex:3: Font OMS/cmsy/m/n/6=cmsy6 at 6.0pt not loadable: Metric (TFM) file or installed font not found
+error: foot.tex:3: Font TU/lmr/m/n/6=[lmroman6-regular]:mapping=tex-text; at 6.0pt not loadable: Metric (TFM) file or installed font not found
+warning: foot.tex:3: Missing character: There is no 1 ("31) in font nullfont!
+warning: could not represent character "1" (0x31) in font "nullfont"
+warning:   you may need to load the `fontspec` package and use (e.g.) \setmainfont to
+warning:   choose a different font that covers the unrepresentable character(s)
+error: foot.tex:3: Math formula deleted: Insufficient symbol fonts
+warning: foot.tex:3: Missing character: There is no A ("41) in font nullfont!
+warning: could not represent character "A" (0x41) in font "nullfont"
+warning: foot.tex:3: Missing character: There is no n ("6E) in font nullfont!
+warning: could not represent character "n" (0x6e) in font "nullfont"
+warning: foot.tex:3: Missing character: There is no o ("6F) in font nullfont!
+warning: could not represent character "o" (0x6f) in font "nullfont"
+warning: foot.tex:3: Missing character: There is no t ("74) in font nullfont!
+warning: could not represent character "t" (0x74) in font "nullfont"
+warning: foot.tex:3: Missing character: There is no e ("65) in font nullfont!
+warning: could not represent character "e" (0x65) in font "nullfont"
+warning: foot.tex:3: Missing character: There is no . ("2E) in font nullfont!
+warning: could not represent character "." (0x2e) in font "nullfont"
+warning: errors were issued by the TeX engine, but were ignored; use --print and/or --keep-logs for details.
+note: Running xdvipdfmx ...
+note: Writing `foot.log` (6.6806640625 KiB)
+note: Writing `foot.pdf` (3.74609375 KiB)
+note: Writing `foot.aux` (32 B)
+note: Writing `foot.synctex.gz` (523 B)

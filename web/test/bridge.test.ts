@@ -6,6 +6,10 @@ import { checked, type Editor } from "../src/bridge.ts";
 const sample = JSON.parse(readFileSync(new URL("../../Fixtures/view-state.json", import.meta.url), "utf8"));
 const search = { do: "search", search: 2, move: "here", query: { text: "a", matchCase: true, wholeWord: false, regexp: false } };
 const request = { id: "d1", text: "a\nb", kind: "markdown", view: sample, base: "" };
+const words = {
+  labels: ["a"], cites: [{ key: "k", title: "", author: "", year: "" }], files: ["b.tex"], macros: { "\\R": "x" },
+  commands: ["R"], environments: [],
+};
 
 /** An editor that writes down every call that gets through the checks. */
 function recorder() {
@@ -23,7 +27,7 @@ test("well-formed calls reach the editor, and its answers come back", () => {
     ["flush", "d1"], ["text", "d1"], ["view", "d1"], ["command", "undo", undefined], ["close", "d1"],
     ["find", "d1", search], ["find", "d1", { do: "step", search: 2, forward: false }],
     ["find", "d1", { do: "replace", search: 2, with: "", all: true }], ["find", "d1", { do: "selection" }],
-    ["find", "d1", { do: "close" }], ["reveal", "d1", 0],
+    ["find", "d1", { do: "close" }], ["reveal", "d1", 0], ["setProject", "d1", words],
   ];
   for (const [name, ...args] of wellFormed) assert.equal(api[name](...args), `answer to ${name}`);
   assert.deepEqual(calls, wellFormed);
@@ -52,6 +56,9 @@ test("malformed calls are refused before they reach the editor", () => {
     ["find", "d1", { ...search, query: { ...search.query, regexp: null } }],
     ["find", "d1", { do: "replace", search: 2, with: "a\r\n", all: true }], ["find", "d1", { do: "step", search: 2 }],
     ["find", "d1", { do: "close", search: 2 }], ["reveal", "d1"], ["reveal", "d1", -1],
+    ["setProject", "d1"], ["setProject", "d1", { ...words, extra: 1 }], ["setProject", "d1", { ...words, labels: [1] }],
+    ["setProject", "d1", { ...words, cites: [{ key: "k" }] }], ["setProject", "d1", { ...words, macros: { R: "x" } }],
+    ["setProject", "d1", { ...words, macros: [] }], ["setProject", "d1", { ...words, files: "b.tex" }],
   ];
   for (const [name, ...args] of malformed) {
     assert.throws(() => api[name](...args), TypeError, `${name} ${JSON.stringify(args)}`);

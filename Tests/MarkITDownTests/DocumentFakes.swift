@@ -188,7 +188,7 @@ final class FakeDisk: @unchecked Sendable {
     var errors: [DocumentFailure] = []
 
     init() throws {
-        folder = URL.temporaryDirectory.appending(path: "mid-task8-\(UUID().uuidString)", directoryHint: .isDirectory)
+        folder = URL.testPlace.appending(path: "mid-task8-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         recovery = RecoveryStore(directory: folder.appending(path: "recovery"))
     }

@@ -61,6 +61,14 @@ import AppKit
         }
     }
 
+    /// For a TeX project: the row to mark, that of the section the cursor is in, and not what the top line says.
+    var cursorRow: Int??
+    /// The row that `onChoose` is about: a project has the same line in many files.
+    private(set) var chosenRow = 0
+
+    /// After `cursorRow` is another.
+    func markCursor() { mark(headingBeingRead) }
+
     private var topLevel = 1
     /// The heading of the part being read. Nil before the first.
     private(set) var current: Int?
@@ -119,7 +127,10 @@ import AppKit
         onCollapse?(isCollapsed)
     }
 
-    private var headingBeingRead: Int? { chosen?.index ?? headings.lastIndex { $0.line <= topLine } }
+    private var headingBeingRead: Int? {
+        if let cursorRow { return cursorRow.flatMap { headings.indices.contains($0) ? $0 : nil } }
+        return chosen?.index ?? headings.lastIndex { $0.line <= topLine }
+    }
 
     private func mark(_ index: Int?) {
         guard index != current else { return }
@@ -139,9 +150,11 @@ import AppKit
 
     @objc private func clicked() { choose(table.clickedRow) }
 
-    private func choose(_ row: Int) {
+    /// Not private: the self-test chooses a row this way.
+    func choose(_ row: Int) {
         guard headings.indices.contains(row) else { return }
         chosen = (row, nil)
+        chosenRow = row
         mark(row)
         onChoose?(headings[row].line)
     }

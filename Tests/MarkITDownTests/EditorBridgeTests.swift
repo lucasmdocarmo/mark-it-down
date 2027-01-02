@@ -455,3 +455,27 @@ func flushThrowsWhenThePageDoesNotAnswer(silent: String) async throws {
     await #expect(throws: EditorBridge.Failure.pageEnded) { try await reloading.value }
     #expect(page.mirror.buffer.text == "typed abc")
 }
+
+@Test @MainActor func theProjectsWordsAreSentOnlyWhenTheyAreOthers() async throws {
+    let page = try await ScriptedPage.opened()
+    var words = TeXIndex()
+    words.labels = ["a"]
+    try await page.bridge.setProject(file, words)
+    // The same again.
+    try await page.bridge.setProject(file, words)
+    words.macros = ["\\R": "x"]
+    try await page.bridge.setProject(file, words)
+    let sent = page.calls.filter { $0.name == "setProject" }
+    #expect(sent.count == 2)
+    // Only what changed.
+    let last = sent.last?.values.last as? [String: Any]
+    #expect(last?.keys.sorted() == ["macros"])
+    #expect(last?["macros"] as? [String: String] == ["\\R": "x"])
+}
+
+@Test func aRightClickedFormulaIsAMessage() {
+    let file = FileID(URL(filePath: "/a.md"))
+    let body: [String: Any] = ["type": "formula", "id": "d1", "latex": "$x$"]
+    #expect(EditorMessage(body) { _ in file } == .formula(file, latex: "$x$"))
+    #expect(EditorMessage(body.merging(["more": 1]) { a, _ in a }) { _ in file } == nil)
+}

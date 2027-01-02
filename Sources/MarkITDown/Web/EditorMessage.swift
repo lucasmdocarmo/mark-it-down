@@ -15,6 +15,8 @@ enum EditorMessage: Equatable {
     case link(FileID, String)
     /// The owner wants to see a picture, video or sound outside the folders the document may show things from.
     case askAccess(FileID, path: String)
+    /// A formula of Preview was clicked with the right button. Its LaTeX, with the dollar signs.
+    case formula(FileID, latex: String)
 
     /// Nil unless `body` is exactly one of the messages, about a file that `file` knows by its id.
     init?(_ body: Any, file: (String) -> FileID?) {
@@ -52,6 +54,9 @@ enum EditorMessage: Equatable {
         case "askAccess":
             guard body.count == 3, let path = body["path"] as? String else { return nil }
             self = .askAccess(file, path: path)
+        case "formula":
+            guard body.count == 3, let latex = body["latex"] as? String else { return nil }
+            self = .formula(file, latex: latex)
         default:
             return nil
         }
@@ -106,6 +111,13 @@ extension ViewState {
     }
 
     func forPage() throws -> [String: Any] {
-        try JSONSerialization.jsonObject(with: JSONEncoder().encode(self)) as! [String: Any]
+        var view = self
+        view.mode = mode.forPage
+        return try JSONSerialization.jsonObject(with: JSONEncoder().encode(view)) as! [String: Any]
     }
+}
+
+extension ViewMode {
+    /// The page knows contents and preview only; beside the PDF it shows the contents.
+    var forPage: ViewMode { self == .preview ? .preview : .contents }
 }

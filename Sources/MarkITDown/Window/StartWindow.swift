@@ -5,6 +5,7 @@ import MarkITDownCore
 @MainActor final class StartWindowController: NSWindowController, NSMenuItemValidation {
     private unowned let app: AppController
     let openButton = NSButton(title: "Open Folder…", target: nil, action: #selector(openFolder))
+    private(set) var saved: [NSButton] = []
     private(set) var recents: [NSButton] = []
 
     init(app: AppController) {
@@ -27,18 +28,24 @@ import MarkITDownCore
         column.orientation = .vertical
         column.spacing = 18
 
-        let folders = FolderList(current: FileID(URL(filePath: "/")), recents: Array(app.session.recents.prefix(8))).entries
-        if !folders.isEmpty {
-            let heading = NSTextField(labelWithString: "Recent")
+        let session = app.session, kept = Array(session.favorites.prefix(8))
+        let folders = FolderList(current: FileID(URL(filePath: "/")), favorites: kept,
+                                 recents: Array(session.recents.filter { !kept.contains($0) }.prefix(8)),
+                                 names: session.folderNames).entries
+        saved = folders.filter(\.isFavorite).map(button)
+        recents = folders.filter { !$0.isFavorite }.map(button)
+        var above: NSView = openButton
+        for (title, buttons) in [("Saved Folders", saved), ("Recent", recents)] where !buttons.isEmpty {
+            let heading = NSTextField(labelWithString: title)
             heading.font = .systemFont(ofSize: 11, weight: .medium)
             heading.textColor = .secondaryLabelColor
-            recents = folders.map(button)
-            let list = NSStackView(views: [heading] + recents)
+            let list = NSStackView(views: [heading] + buttons)
             list.orientation = .vertical
             list.alignment = .leading
             list.spacing = 8
-            column.setCustomSpacing(32, after: openButton)
+            column.setCustomSpacing(32, after: above)
             column.addArrangedSubview(list)
+            above = list
         }
         column.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(column)

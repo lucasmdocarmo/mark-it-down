@@ -5,9 +5,11 @@ import MarkITDownCore
 struct FolderList: Equatable {
     var current: FileID
     var favorites: [FileID] = []
-    /// The latest first. Favorites among them are listed once, as favorites.
+    /// The latest first. Saved folders among them are listed once, as saved.
     var recents: [FileID] = []
     var unsaved: Set<FileID> = []
+    /// What the owner called some of `favorites`.
+    var names: [FileID: String] = [:]
 
     struct Entry: Equatable {
         let folder: FileID
@@ -15,30 +17,38 @@ struct FolderList: Equatable {
         /// As much of the path as tells it from another folder of the same name.
         let parent: String?
         let isFavorite: Bool
+
+        /// For a line of a menu, which has no second column.
+        var title: String { parent.map { "\(name) — \($0)" } ?? name }
     }
 
     var entries: [Entry] {
         var seen: Set<FileID> = []
         let folders = (favorites.map { ($0, true) } + recents.map { ($0, false) }).filter { seen.insert($0.0).inserted }
         let parts = folders.map { $0.0.url.pathComponents }
-        let sameName = Dictionary(grouping: parts, by: { $0.last ?? "" })
-        return zip(folders, parts).map { folder, own in
-            let others = (sameName[own.last ?? ""] ?? []).filter { $0 != own }
+        let titles = zip(folders, parts).map { names[$0.0] ?? $1.last ?? $0.0.path }
+        let sameName = Dictionary(grouping: zip(titles, parts), by: \.0)
+        return folders.indices.map { index in
+            let folder = folders[index], own = parts[index], title = titles[index]
+            let others = (sameName[title] ?? []).map(\.1).filter { $0 != own }
             var parent: String?
             if !others.isEmpty, own.count > 1 {
                 let length = (2...max(own.count, 2)).first { count in
                     !others.contains { $0.suffix(count) == own.suffix(count) }
                 } ?? own.count
-                parent = own.suffix(length).dropLast().joined(separator: "/").replacing(/^\/\//, with: "/")
+                // Its own last part is left out, unless a given name hides it.
+                parent = own.suffix(length).dropLast(names[folder.0] == nil ? 1 : 0).joined(separator: "/")
+                    .replacing(/^\/\//, with: "/")
             }
-            return Entry(folder: folder.0, name: own.last ?? folder.0.path, parent: parent, isFavorite: folder.1)
+            return Entry(folder: folder.0, name: title, parent: parent, isFavorite: folder.1)
         }
     }
 
     /// Accents and letter case don't count.
     static func matches(_ entry: Entry, _ query: String) -> Bool {
         let query = query.trimmingCharacters(in: .whitespaces)
-        return query.isEmpty || [entry.name, entry.parent ?? ""].contains {
+        // A given name doesn't make the folder's own one forgotten.
+        return query.isEmpty || [entry.name, entry.parent ?? "", entry.folder.url.lastPathComponent].contains {
             $0.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
         }
     }
@@ -47,8 +57,12 @@ struct FolderList: Equatable {
 @MainActor protocol FolderMenuDelegate: AnyObject {
     func folderMenu(_ menu: FolderMenu, choose folder: FileID, inNewWindow: Bool)
     func folderMenu(_ menu: FolderMenu, setFavorite folder: FileID, _ isFavorite: Bool)
-    /// Of a folder that no longer exists: from the favorites and the recent ones.
+    /// Of a folder that no longer exists: from the saved folders and the recent ones.
     func folderMenu(_ menu: FolderMenu, forget folder: FileID)
+    /// Of saved folders only.
+    func folderMenu(_ menu: FolderMenu, rename folder: FileID)
+    /// A saved folder that is gone: the owner shows where it is now.
+    func folderMenu(_ menu: FolderMenu, locate folder: FileID)
     func folderMenuOpenFolder(_ menu: FolderMenu, inNewWindow: Bool)
 }
 
@@ -109,6 +123,9 @@ struct FolderList: Equatable {
         table.target = self
         table.action = #selector(clicked)
         table.setAccessibilityLabel("Folders")
+        // Filled for the row under the pointer as it opens.
+        table.menu = NSMenu()
+        table.menu?.delegate = self
         scroll.documentView = table
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -162,7 +179,7 @@ struct FolderList: Equatable {
         if !keepingHighlight { ownerMovedHighlight = false }
         let found = list.entries.filter { FolderList.matches($0, field.stringValue) }
         lines = []
-        for (title, isFavorite) in [("Favorites", true), ("Recent", false)] {
+        for (title, isFavorite) in [("Saved Folders", true), ("Recent", false)] {
             let section = found.filter { $0.isFavorite == isFavorite }
             if !section.isEmpty { lines += [.heading(title)] + section.map(Line.folder) }
         }
@@ -222,7 +239,12 @@ struct FolderList: Equatable {
 
     private func choose(inNewWindow: Bool) {
         guard let folder = highlighted else { return choose(openFolderInNewWindow: inNewWindow) }
-        guard !missing.contains(folder) else { return NSSound.beep() }
+        guard !missing.contains(folder) else {
+            guard entry(at: table.selectedRow)?.isFavorite == true else { return NSSound.beep() }
+            onClose?()
+            delegate?.folderMenu(self, locate: folder)
+            return
+        }
         onClose?()
         delegate?.folderMenu(self, choose: folder, inNewWindow: inNewWindow)
     }
@@ -250,6 +272,35 @@ struct FolderList: Equatable {
         }
         choose(inNewWindow: true)
         return true
+    }
+
+    // MARK: Right click
+
+    /// What a right click on the row of this folder offers. Only a saved folder has something.
+    func commands(for folder: FileID) -> [NSMenuItem] {
+        guard list.entries.contains(where: { $0.folder == folder && $0.isFavorite }) else { return [] }
+        var commands = [("Rename…", #selector(rename)), ("Remove from Saved Folders", #selector(unsave))]
+        if missing.contains(folder) { commands.append(("Locate…", #selector(locate))) }
+        return commands.map { title, action in
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = folder
+            return item
+        }
+    }
+
+    @objc private func rename(_ item: NSMenuItem) {
+        if let folder = item.representedObject as? FileID { delegate?.folderMenu(self, rename: folder) }
+    }
+
+    @objc private func unsave(_ item: NSMenuItem) {
+        if let folder = item.representedObject as? FileID { delegate?.folderMenu(self, setFavorite: folder, false) }
+    }
+
+    @objc private func locate(_ item: NSMenuItem) {
+        guard let folder = item.representedObject as? FileID else { return }
+        onClose?()
+        delegate?.folderMenu(self, locate: folder)
     }
 
     // MARK: Looks
@@ -288,6 +339,12 @@ struct FolderList: Equatable {
         shape.stroke()
         NSColor.separatorColor.setFill()
         NSRect(x: 0, y: bounds.height - Self.footerHeight, width: bounds.width, height: hairline).fill()
+    }
+}
+
+extension FolderMenu: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.items = entry(at: table.clickedRow).map { commands(for: $0.folder) } ?? []
     }
 }
 
@@ -407,11 +464,14 @@ extension FolderMenu: NSTableViewDataSource, NSTableViewDelegate {
         dot.setAccessibilityLabel("Has unsaved files")
 
         let (symbol, label) = isMissing ? ("xmark", "Remove \(entry.name) from the list")
-            : entry.isFavorite ? ("star.fill", "Remove \(entry.name) from the favorites")
-            : ("star", "Add \(entry.name) to the favorites")
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+            : entry.isFavorite ? ("star.fill", "Remove from Saved Folders")
+            : ("star", "Save Folder")
+        // VoiceOver gets to the button by itself, so what it hears names the folder.
+        let spoken = isMissing ? label
+            : entry.isFavorite ? "Remove \(entry.name) from Saved Folders" : "Save Folder \(entry.name)"
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: spoken)
         button.toolTip = label
-        button.setAccessibilityLabel(label)
+        button.setAccessibilityLabel(spoken)
         button.isBordered = false
         button.contentTintColor = entry.isFavorite && !isMissing ? .controlAccentColor : .secondaryLabelColor
         button.refusesFirstResponder = true

@@ -40,6 +40,16 @@ public enum DocumentKind: Codable, Equatable, Sendable {
 public enum TextKind {
     public static func kind(ofName name: String) -> DocumentKind { known(name) ?? .plain }
 
+    /// A source that TeX can be started on, or that it reads as one.
+    public static func isTeX(_ name: String) -> Bool { has(["tex", "ltx"], name) }
+
+    /// What a TeX document is made with, besides its sources.
+    public static func isTeXPart(_ name: String) -> Bool { has(["bib", "sty", "cls", "bst"], name) }
+
+    private static func has(_ extensions: Set<String>, _ name: String) -> Bool {
+        extensions.contains((name as NSString).pathExtension.lowercased())
+    }
+
     public static func isText(_ url: URL) -> Bool {
         var info = stat()
         return stat(url.path, &info) == 0 && isText(path: url.path, name: url.lastPathComponent, info: info)
@@ -122,12 +132,14 @@ public enum TextKind {
             "YAML": "yaml yml", "TOML": "toml", "Properties files": "ini properties conf cfg env",
             "SQL": "sql", "Shell": "sh bash zsh ksh fish command", "PowerShell": "ps1 psm1 psd1",
             "Dockerfile": "dockerfile", "CMake": "cmake", "ProtoBuf": "proto", "diff": "diff patch",
-            "LaTeX": "tex ltx", "SystemVerilog": "sv svh", "Verilog": "v", "VHDL": "vhd vhdl",
+            "LaTeX": "tex ltx sty cls", "SystemVerilog": "sv svh", "Verilog": "v", "VHDL": "vhd vhdl",
             "WebAssembly": "wat wast",
         ]
         for (language, list) in languages {
             for name in list.split(separator: " ") { table[String(name)] = .code(language) }
         }
+        // The page colors BibTeX itself.
+        for name in ["bib", "bst"] { table[name] = .code("BibTeX") }
         // Languages CodeMirror has no highlighting for.
         for name in ["mk", "tf", "hcl", "graphql", "gql", "bat", "cmd", "ex", "exs", "zig", "nim"] {
             table[name] = .code(name)

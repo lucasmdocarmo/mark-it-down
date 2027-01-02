@@ -14,6 +14,8 @@ func markdownExtensionsInAnyCase(ext: String) {
     #expect(TextKind.kind(ofName: "a.tsv") == .table("\t"))
     #expect(TextKind.kind(ofName: "a.ts") == .code("TypeScript"))
     #expect(TextKind.kind(ofName: "a.swift") == .code("Swift"))
+    #expect(TextKind.kind(ofName: "a.sty") == .code("LaTeX"))
+    #expect(TextKind.kind(ofName: "a.bib") == .code("BibTeX"))
     #expect(TextKind.kind(ofName: "a.json") == .code("JSON"))
     #expect(TextKind.kind(ofName: "a.yml") == .code("YAML"))
     #expect(TextKind.kind(ofName: "Dockerfile") == .code("Dockerfile"))

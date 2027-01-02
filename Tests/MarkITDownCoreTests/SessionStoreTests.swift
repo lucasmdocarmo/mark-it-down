@@ -520,3 +520,105 @@ private func inode(_ url: URL) -> UInt64 {
     session.closeWindow(ids[1])
     #expect(!session.windows.flatMap(\.panes).contains(ids[1]))
 }
+
+@Test func namesOfSavedFoldersComeBackAndASessionWithoutThemHasNoTrace() throws {
+    let folder = try TemporaryFolder(), store = try store(folder)
+    let saved = folder.url.appending(path: "session.json"), a = URL(filePath: "/nonexistent/a")
+    var session = AppSession()
+    _ = session.newWindow(folder: a)
+    session.setFavorite(a, true)
+    try store.save(session)
+    func keys() throws -> Set<String> {
+        Set(try #require(JSONSerialization.jsonObject(with: Data(contentsOf: saved)) as? [String: Any]).keys)
+    }
+    // As it was before there were names, so an older version finds what it knows.
+    #expect(try keys() == ["version", "windows", "favorites", "recents", "closed", "preferences"])
+    session.setFolderName(FileID(a), "Thesis")
+    try store.save(session)
+    #expect(try keys().contains("folderNames"))
+    #expect(SessionStore(directory: folder.url).load() == session)
+    #expect(try folder.names == ["session.json"])
+}
+
+@Test func aSessionFromBeforeFoldersPerPaneOpensWhole() throws {
+    let first = UUID(), second = UUID(), folder = try TemporaryFolder()
+    func window(_ id: UUID, _ name: String, _ panes: String) -> String {
+        #"{"id":"\#(id)","current":\#(file("/nonexistent/a")),"history":[],"frame":[[1,2],[800,600]],"sidebarWidth":240,"#
+            + #""workspaces":[{"folder":\#(file("/nonexistent/a")),"strip":{"items":[\#(tab(["/nonexistent/a/\(name)"]))]},"views":[],"expanded":[]}]\#(panes)}"#
+    }
+    let store = try store(folder, holding: #"{"version":1,"favorites":[\#(file("/nonexistent/a"))],"recents":[],"closed":[],"windows":["#
+        + window(first, "1.md", #","panes":["\#(second)"]"#) + "," + window(second, "2.md", "") + "]}")
+    var session = store.load()
+    #expect(session.windows.map(\.id) == [first, second] && session.windows[0].panes == [second])
+    #expect(session.openFiles(in: second) == [FileID(URL(filePath: "/nonexistent/a/2.md"))])
+    #expect(session.favorites.count == 1 && session.folderNames.isEmpty)
+    session.switchFolder(second, to: URL(filePath: "/nonexistent/b"))
+    try store.save(session)
+    #expect(store.load() == session)
+}
+
+@Test func aDamagedNameIsDroppedAloneAndACopyKept() throws {
+    let folder = try TemporaryFolder()
+    let contents = #"{"favorites":[\#(file("/nonexistent/a"))],"folderNames":[{"folder":"/nonexistent/a","name":5}]}"#
+    let session = try store(folder, holding: contents).load()
+    #expect(session.favorites.count == 1 && session.folderNames.isEmpty)
+    #expect(try folder.names == ["session.damaged.json", "session.json"])
+}
+
+@Test func texSettingsSurviveARestart() throws {
+    let folder = try TemporaryFolder(), store = try store(folder)
+    let main = FileID(URL(filePath: "/nonexistent/a/main.tex")), part = FileID(URL(filePath: "/nonexistent/a/part.tex"))
+    var session = AppSession()
+    _ = session.newWindow(folder: URL(filePath: "/nonexistent/a"))
+    session.texProjects[main] = TeXSettings(engine: .lualatex, trigger: .byHand, levelsAbove: 2, allowsManyFiles: true)
+    session.texMains[part] = main
+    session.preferences.texOpensIn = .contents
+    session.setView(ViewState(mode: .side), for: part, in: session.windows[0].id)
+    try store.save(session)
+    #expect(store.load() == session)
+    #expect(try folder.names == ["session.json"])
+
+    // A renamed folder takes them along.
+    session.rename(FileID(URL(filePath: "/nonexistent/a")), to: FileID(URL(filePath: "/nonexistent/b")))
+    let moved = FileID(URL(filePath: "/nonexistent/b/main.tex"))
+    #expect(session.texProjects[moved]?.engine == .lualatex)
+    #expect(session.texMains == [FileID(URL(filePath: "/nonexistent/b/part.tex")): moved])
+}
+
+@Test func aDamagedTexSettingCostsOnlyItself() throws {
+    let folder = try TemporaryFolder()
+    let contents = #"{"texProjects":[{"main":"/nonexistent/a.tex","settings":{"engine":"troff","levelsAbove":-3,"#
+        + #""trigger":"onSave"}},{"main":5},{"main":"/nonexistent/b.tex","settings":{}}],"#
+        + #""texMains":[{"file":"/nonexistent/c.tex"},{"file":"/nonexistent/d.tex","main":"/nonexistent/b.tex"}]}"#
+    let session = try store(folder, holding: contents).load()
+    #expect(session.texProjects == [FileID(URL(filePath: "/nonexistent/a.tex")): TeXSettings(trigger: .onSave),
+                                    FileID(URL(filePath: "/nonexistent/b.tex")): TeXSettings()])
+    #expect(session.texMains == [FileID(URL(filePath: "/nonexistent/d.tex")): FileID(URL(filePath: "/nonexistent/b.tex"))])
+    #expect(try folder.names == ["session.damaged.json", "session.json"])
+}
+
+@Test func anOlderSessionOpens() throws {
+    let folder = try TemporaryFolder()
+    let session = try store(folder, holding: #"{"version":1,"preferences":{"autosave":true}}"#).load()
+    #expect(session.texProjects.isEmpty && session.texMains.isEmpty)
+    #expect(session.preferences.autosave && session.preferences.texOpensIn == .side)
+    #expect(try folder.names == ["session.json"])
+    // With nothing chosen the new lists are not written, as an older version knows them.
+    let saved = SessionStore(directory: folder.url)
+    try saved.save(session)
+    let object = try JSONSerialization.jsonObject(with: Data(contentsOf: folder.url.appending(path: "session.json")))
+    let keys = Set(try #require(object as? [String: Any]).keys)
+    #expect(keys.isDisjoint(with: ["texProjects", "texMains"]))
+}
+
+@Test func keepsTheDividerOfTheTextAndThePDF() throws {
+    let folder = try TemporaryFolder()
+    let saved = SessionStore(directory: folder.url)
+    var session = AppSession()
+    #expect(session.texDivider == 0.5)
+    session.texDivider = 0.625
+    try saved.save(session)
+    #expect(saved.load().texDivider == 0.625)
+    // One from another hand does not leave a side with no width.
+    #expect(try store(folder, holding: #"{"version":1,"texDivider":7}"#).load().texDivider == 0.9)
+}

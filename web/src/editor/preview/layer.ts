@@ -7,6 +7,7 @@ import {
 import { Decoration, type DecorationSet, EditorView, showPanel, ViewPlugin, type WidgetType } from "@codemirror/view";
 import { classHighlighter } from "@lezer/highlight";
 import { parseBlock } from "../../render/markdown.ts";
+import { writeMath } from "../../render/math.ts";
 import { fromDisk, hasLongLine, relayout } from "../documents.ts";
 import { currentMatch } from "../find.ts";
 import { type Block, type Body, type Plan, Planner } from "./blocks.ts";
@@ -157,6 +158,7 @@ function markdown(planner: Planner): Extension {
     listen({
       click: (event, view) => tick(event, view, view.state.field(field)),
       copy: (event, view) => copy(event, view, view.state.field(field).plan),
+      contextmenu: offerFormula,
     }),
   ];
 }
@@ -308,11 +310,56 @@ function tick(event: MouseEvent, view: EditorView, { plan, work }: Shown) {
 // MARK: Copying
 
 function copy(event: ClipboardEvent, view: EditorView, plan: Plan | null) {
+  if (copyFormulas(event)) return;
   const { from, to } = view.state.selection.main;
   // What is selected inside one block, WebKit copies as it is shown.
   if (!plan || from === to || !event.clipboardData || (event.target as Element).closest?.(".mid-block")) return;
   refuse(event);
   event.clipboardData.setData("text/plain", readableText(plan, from, to));
+}
+
+const drawnFormula = "[data-tex]";
+const elementOf = (node: Node) => node instanceof Element ? node : node.parentElement;
+
+/**
+ * Drawn formulas copy as nothing that could be typed again. A selection inside one block that touches one gets their
+ * LaTeX in their place, with the dollar signs. Any other is copied as WebKit does it.
+ */
+function copyFormulas(event: ClipboardEvent): boolean {
+  const selection = document.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed || !event.clipboardData) return false;
+  const range = selection.getRangeAt(0).cloneRange();
+  // A formula of which only a part is selected counts as a whole.
+  const first = elementOf(range.startContainer)?.closest(drawnFormula);
+  const last = elementOf(range.endContainer)?.closest(drawnFormula);
+  if (first) range.setStartBefore(first);
+  if (last) range.setEndAfter(last);
+  if (!elementOf(range.commonAncestorContainer)?.closest(".mid-block")) return false;
+  const place = document.createElement("div");
+  place.append(range.cloneContents());
+  const formulas = place.querySelectorAll<HTMLElement>(drawnFormula);
+  if (!formulas.length) return false;
+  for (const formula of formulas) {
+    const text = document.createElement(formula.localName);
+    text.textContent = formula.dataset.tex!;
+    // Its line ends are kept, so that a `%` comment does not take what follows.
+    text.style.whiteSpace = "pre";
+    formula.replaceWith(text);
+  }
+  // Only in the page does it have lines.
+  Object.assign(place.style, { position: "fixed", insetInlineStart: "-10000px", width: "760px" });
+  document.body.append(place);
+  refuse(event);
+  event.clipboardData.setData("text/plain", place.innerText.trim());
+  place.remove();
+  return true;
+}
+
+/** For "Copy as LaTeX" in the menu that the app is about to open. */
+function offerFormula(event: MouseEvent, view: EditorView) {
+  const latex = (event.target as Element).closest?.<HTMLElement>(drawnFormula)?.dataset.tex;
+  const file = view.state.facet(host);
+  if (latex && file) file.post({ type: "formula", id: file.id, latex });
 }
 
 /** What the reader sees between two places, without the signs of Markdown. */
@@ -324,6 +371,7 @@ function readableText({ blocks }: Plan, from: number, to: number): string {
   const pieces = blocks.filter((block) => block.from < to && block.to > from).map(({ body, from: start }) => {
     if (body.text) return visibleText(body, Math.max(0, from - start), Math.min(body.source.length, to - start));
     place.replaceChildren(markup(body, parseBlock(body.source, body.context, body.line)));
+    writeMath(place);
     return place.innerText.trim();
   });
   place.remove();

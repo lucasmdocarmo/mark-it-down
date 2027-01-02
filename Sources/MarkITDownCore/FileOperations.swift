@@ -60,6 +60,39 @@ public enum FileOperations {
         }
     }
 
+    /// A folder `name` in `folder` with a copy of all that is in `template`, and its `main.tex` as the result. Nothing
+    /// that is there is written over, also not what appears while this runs: each step fails if its place is taken.
+    public static func newProject(in folder: URL, named name: String, from template: URL) throws -> URL {
+        try validate(name)
+        // Read first, so that a template that is missing leaves nothing behind. Parents come before what is in them.
+        let parts = try FileManager.default.subpathsOfDirectory(atPath: template.path).sorted()
+            .filter { !$0.split(separator: "/").contains { $0.hasPrefix(".") } }
+            .map { part -> (path: String, content: Data?) in
+                let url = template.appending(path: part)
+                var isFolder: ObjCBool = false
+                _ = FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder)
+                return (part, isFolder.boolValue ? nil : try Data(contentsOf: url))
+            }
+        let project = folder.appending(path: name, directoryHint: .isDirectory)
+        guard mkdir(folder.path + "/" + name, 0o777) == 0 else {
+            throw errno == EEXIST ? FileOperationError.exists(name) : .system(errno)
+        }
+        // What is made by now stays: nothing is removed to tidy up.
+        do {
+            for (path, content) in parts {
+                let url = project.appending(path: path)
+                if let content {
+                    try content.write(to: url, options: .withoutOverwriting)
+                } else if mkdir(url.path, 0o777) != 0 {
+                    throw FileOperationError.system(errno)
+                }
+            }
+        } catch {
+            throw FileOperationError.failed("The folder “\(name)” was made, but not all of it: \(error.localizedDescription)")
+        }
+        return project.appending(path: "main.tex", directoryHint: .notDirectory)
+    }
+
     public static func rename(_ url: URL, to name: String) throws -> URL {
         try rename(url, to: name, using: systemRename)
     }

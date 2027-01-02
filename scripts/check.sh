@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Add each new self-test suite here.
-suites="boot contents places documents safety diagrams preview finding media sidebar tabs window"
+suites="boot contents places documents safety diagrams preview finding media sidebar folders tabs window latex"
 
 swift build
 # With the Command Line Tools alone, a rebuild of the tests sometimes loses the path to the macros behind @Test.

@@ -5,6 +5,7 @@ import MarkITDownCore
     private let launch: Launch
     private var app: AppController?
     private var recents: RecentFolders?
+    private var saved: SavedFolders?
 
     init(launch: Launch) {
         self.launch = launch
@@ -21,14 +22,21 @@ import MarkITDownCore
         let recovery = RecoveryStore(directory: support.appending(path: "Recovery", directoryHint: .isDirectory))
         let store = SessionStore(directory: support)
         let app = AppController(session: store.load(), documents: DocumentController(recovery: recovery), store: store)
+        app.texPlace = (support, URL.libraryDirectory.appending(path: "texmf", directoryHint: .isDirectory))
         self.app = app
-        let recents = RecentFolders { [unowned app] in app.session.recents }
-        self.recents = recents
-        let menu = Menus.main(recents: recents)
+        let recents = RecentFolders({ [unowned app] in app.session.recents }, names: { [unowned app] in app.session.folderNames })
+        let saved = SavedFolders({ [unowned app] in app.session.favorites }, names: { [unowned app] in app.session.folderNames })
+        (self.recents, self.saved) = (recents, saved)
+        let menu = Menus.main(recents: recents, saved: saved)
         NSApp.mainMenu = menu
         NSApp.servicesMenu = menu.items.first?.submenu?.item(withTitle: "Services")?.submenu
         NSApp.windowsMenu = menu.items.last?.submenu
         app.showWindows()
+    }
+
+    /// New From Template when no window takes it: no folder is open, so the owner is asked for a place.
+    @objc func newFromTemplate(_ sender: NSMenuItem) {
+        if let template = sender.representedObject as? String { app?.newFromTemplate(template, in: nil) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -44,7 +52,10 @@ import MarkITDownCore
         return .terminateLater
     }
 
-    func applicationWillTerminate(_ notification: Notification) { app?.save(now: true) }
+    func applicationWillTerminate(_ notification: Notification) {
+        app?.tex?.stopAll()
+        app?.save(now: true)
+    }
 
     func applicationDidBecomeActive(_ notification: Notification) { app?.lookAtDisk() }
 }
